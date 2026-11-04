@@ -58,6 +58,11 @@ namespace PerfOverlay.Services
         private readonly object _gate = new object();
         private readonly string _exePath;
 
+        // 备用采集器（PresentMon 1.10）。两个版本的 CSV 列名与指标口径一致，
+        // 唯一的差别是命令行横线数量和 2.x 才有的缓冲参数，见 BuildArgs()。
+        private readonly string _exePathAlt;
+        private bool _useAlt;
+
         private Process _proc;
 
         // 本次 PresentMon 子进程使用的 ETW 会话名。必须每次启动都不同：
@@ -100,6 +105,14 @@ namespace PerfOverlay.Services
 
         private string _lastError = "";
 
+        // ── 通路自愈 ──────────────────────────────────────────────────────
+        // 症状：PresentMon 进程活着、CPU 几乎不涨、stdout 连 CSV 表头都不吐。
+        // 成因：内核 ETW 会话被历史残留堵死（实测重启系统后立刻恢复）。
+        // 判据：只认「连表头都没有」——有表头说明管道是通的，此时零帧是目标进程
+        //       自己的事，绝不能去动系统会话。
+        private Thread _watchdog;
+        private DateTime _startedAtUtc;   // 当前这一轮采集的启动时刻（诊断用）
+
         // ── 环形缓冲 ──────────────────────────────────────────────────────
         // PresentMon 默认 present 事件缓冲只有 2048（KB）。本机实测：默认值下 10 秒
         // 丢了 76465 个事件（stderr 明确报 "N ETW events were lost"），PresentMon
@@ -126,7 +139,7 @@ namespace PerfOverlay.Services
 
         public string LastError { get { return _lastError; } }
         public string ExePath { get { return _exePath; } }
-        public bool PresentMonFound { get { return File.Exists(_exePath); } }
+        public bool PresentMonFound { get { return File.Exists(CurrentExe); } }
 
         /// <summary>最近一条帧行里出现的 PID（回放诊断用）。</summary>
         public int LastSeenPid { get { lock (_gate) { return _lastSeenPid; } } }
@@ -159,10 +172,105 @@ namespace PerfOverlay.Services
         /// <summary>当前目标 PID（诊断用）。</summary>
         public int TargetPid { get { lock (_gate) { return _targetPid; } } }
 
-        public PresentMonEngine(string exePath)
+        /// <summary>所有进程累计解析到的帧数（不区分目标）。0 就是「一帧都没收到」。</summary>
+        public int TotalFrames
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    int n = 0;
+                    foreach (var kv in _queues)
+                        foreach (var c in kv.Value.Values) n += c.Count;
+                    return n;
+                }
+            }
+        }
+
+        /// <summary>已登记的进程数（PresentMon 至少解析出过它的 Application 名）。</summary>
+        public int QueueCount { get { lock (_gate) { return _queues.Count; } } }
+
+        /// <summary>PresentMon 子进程 PID，0 表示当前没有存活子进程。</summary>
+        public int ProcPid
+        {
+            get
+            {
+                try
+                {
+                    var p = _proc;
+                    return (p != null && !p.HasExited) ? p.Id : 0;
+                }
+                catch (Exception) { return 0; }
+            }
+        }
+
+        /// <summary>本次会话名（诊断用）。</summary>
+        public string SessionName { get { return _sessionName; } }
+
+        /// <summary>采集器自动切换的记录；为空表示一路正常。</summary>
+        public string EngineNote { get { lock (_gate) { return _engineNote; } } }
+
+        // PresentMon 的 stderr 全文（不只是拿来判失败）：provider 启用了几个、
+        // 哪些被拒绝、丢了多少事件，全都只在这里出现。诊断 N/A 必须能看到它。
+        private readonly StringBuilder _errText = new StringBuilder();
+
+        // stdout 原始行（前几条）：区分「PM 一行都没吐」和「吐了但解析器不认」。
+        private readonly StringBuilder _rawText = new StringBuilder();
+        private int _rawCount;
+
+        /// <summary>stdout 收到过多少行（含表头）。</summary>
+        public int RawLineCount { get { lock (_gate) { return _rawCount; } } }
+
+        /// <summary>stdout 前 4 行原文。</summary>
+        public string RawLines { get { lock (_gate) { return _rawText.ToString(); } } }
+
+        /// <summary>PresentMon stderr 最近 4KB 原文。</summary>
+        public string ErrorText { get { lock (_gate) { return _errText.ToString(); } } }
+
+        /// <summary>诊断用：整段替换 PresentMon 命令行（null/空 = 用生产参数）。</summary>
+        public string ArgsOverride { get; set; }
+
+        /// <summary>子进程退出码；还没退出返回 int.MinValue。诊断「静默退出」用。</summary>
+        public int LastExitCode
+        {
+            get
+            {
+                try
+                {
+                    var p = _proc;
+                    if (p == null) return int.MinValue;
+                    return p.HasExited ? p.ExitCode : int.MinValue;
+                }
+                catch (Exception) { return int.MinValue; }
+            }
+        }
+
+        public PresentMonEngine(string exePath, string exePathAlt = null)
         {
             _exePath = exePath;
+            _exePathAlt = exePathAlt;
         }
+
+        /// <summary>当前实际使用的采集器路径。</summary>
+        private string CurrentExe
+        {
+            get { return _useAlt && HasAlt ? _exePathAlt : _exePath; }
+        }
+
+        /// <summary>备用采集器是否可用。</summary>
+        public bool HasAlt
+        {
+            get { return !string.IsNullOrEmpty(_exePathAlt) && File.Exists(_exePathAlt); }
+        }
+
+        /// <summary>当前采集器标识，用于界面/诊断文案。</summary>
+        public string EngineName
+        {
+            get { return _useAlt && HasAlt ? "备用 1.10" : "主 2.6"; }
+        }
+
+        /// <summary>当前是否在用备用采集器。</summary>
+        public bool UsingAlt { get { return _useAlt && HasAlt; } }
 
         /// <summary>前台进程变化时调用。只统计该进程的 present，避免把浮窗自己也算进去。</summary>
         public void SetTarget(int pid, string name)
@@ -185,7 +293,9 @@ namespace PerfOverlay.Services
                 return false;
             }
             if (IsRunning) return true;
-            return StartProcess();
+            bool ok = StartProcess();
+            if (ok) StartWatchdog();
+            return ok;
         }
 
         /// <summary>
@@ -204,7 +314,16 @@ namespace PerfOverlay.Services
         {
             try
             {
-                string self = Path.GetFullPath(_exePath);
+                // 主备两个二进制同名不同目录，收尸时要按路径精确比对，
+                // 只认本程序释放出去的那两个，绝不波及用户自己的 PresentMon。
+                var ours = new List<string>();
+                foreach (string cand in new[] { _exePath, _exePathAlt })
+                {
+                    try { if (!string.IsNullOrEmpty(cand) && File.Exists(cand)) ours.Add(Path.GetFullPath(cand)); }
+                    catch (Exception) { }
+                }
+                if (ours.Count == 0) return;
+
                 var all = Process.GetProcessesByName("PresentMon");
                 foreach (var q in all)
                 {
@@ -214,7 +333,13 @@ namespace PerfOverlay.Services
                         try { if (q.MainModule != null) path = q.MainModule.FileName; }
                         catch (Exception) { path = ""; }
                         if (path.Length == 0) continue;
-                        if (!string.Equals(Path.GetFullPath(path), self, StringComparison.OrdinalIgnoreCase)) continue;
+                        string full = Path.GetFullPath(path);
+                        bool mine = false;
+                        foreach (string cand in ours)
+                        {
+                            if (string.Equals(full, cand, StringComparison.OrdinalIgnoreCase)) { mine = true; break; }
+                        }
+                        if (!mine) continue;
                         if (_proc != null && q.Id == _proc.Id) continue;
 
                         ForceKill(q);
@@ -241,7 +366,7 @@ namespace PerfOverlay.Services
         /// 不依赖 --terminate_existing_session：那条路径在强杀场景下经常清不掉。
         /// 直接问系统 logman 要会话清单，只认自己的 PerfOverlay_ 前缀，绝不碰别人的。
         /// </summary>
-        private void StopStaleSessions()
+        private void StopStaleSessions(bool deep = false)
         {
             var names = new List<string>();
             try
@@ -262,6 +387,20 @@ namespace PerfOverlay.Services
                     q.WaitForExit(3000);
                     foreach (Match m in StaleSessionRe.Matches(text))
                         if (!names.Contains(m.Value)) names.Add(m.Value);
+
+                    // 深度清理只碰自己的命名空间，绝不碰系统会话。
+                    //
+                    // 曾经怀疑 "NT Kernel Logger" 有两条是残留元凶，实测不成立：
+                    // 全新重启后依然两条（logman 对一个内核会话会重复列一次）。
+                    // 停它对采集没有任何帮助，反而会打断系统/第三方正在用的追踪，
+                    // 所以这里只把它记进诊断，不动手。
+                    if (deep)
+                    {
+                        foreach (Match m in LegacyPmSessionRe.Matches(text))
+                            if (!names.Contains(m.Value)) names.Add(m.Value);
+
+                        _diagSessions = SummarizeSessions(text);
+                    }
                 }
             }
             catch (Exception) { return; }
@@ -288,9 +427,143 @@ namespace PerfOverlay.Services
             }
         }
 
+        /// <summary>把 logman 清单压成一行摘要：只看我们自己相关的那几条。</summary>
+        private static string SummarizeSessions(string text)
+        {
+            var hit = new List<string>();
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0) continue;
+                if (line.IndexOf("PerfOverlay", StringComparison.OrdinalIgnoreCase) < 0
+                    && line.IndexOf("PresentMon", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                int sp = line.IndexOf("  ", StringComparison.Ordinal);
+                hit.Add(sp > 0 ? line.Substring(0, sp).Trim() : line);
+            }
+            return hit.Count == 0 ? "" : string.Join(" / ", hit.ToArray());
+        }
+
+        /// <summary>
+        /// 采集通路看门狗。
+        ///
+        /// 盯的是一件事：PresentMon 起来之后，**有没有吐出 CSV 表头**。
+        /// 表头是它建会话成功后的第一行输出，跟有没有帧无关 —— 所以这是一个
+        /// 干净的「通路是否活着」信号。表头都不出，只可能是 ETW 采集链路被堵死。
+        ///
+        /// 堵死时 PresentMon 不会报错、不会退出、CPU 停在 0.0x 秒，界面上永远 N/A，
+        /// 而且重启程序也没用（会话不随进程退出），实测只有重启系统才恢复。
+        /// 这里把「重启系统」这一步自动化：停掉采集进程 → 深清会话 → 重新拉起。
+        ///
+        /// 只做一轮：如果深清之后还是不出表头，那不是残留问题，继续折腾只会
+        /// 反复开关系统 trace 会话，代价大于收益，留给诊断报告说话。
+        /// </summary>
+        private void StartWatchdog()
+        {
+            StopWatchdog();
+            var t = new Thread(WatchdogLoop);
+            t.IsBackground = true;
+            t.Name = "PresentMonWatchdog";
+            _watchdog = t;
+            t.Start();
+        }
+
+        private void StopWatchdog()
+        {
+            _watchdog = null;   // 线程自己看到引用变了就退出
+        }
+
+        private void WatchdogLoop()
+        {
+            Thread self = Thread.CurrentThread;
+
+            // 三级递进，每一级给 12 秒证明自己。
+            // 判据只有一个：PresentMon 有没有吐出 CSV 表头。表头是建会话成功后
+            // 的第一行输出，跟有没有帧无关 —— 所以它是干净的「通路是否活着」信号。
+            if (WaitOrGiveUp(self, 12)) return;
+
+            // ① 主采集器完全没反应 → 换备用采集器（只换二进制，解析管线一字不改）
+            if (HasAlt && !_useAlt)
+            {
+                Note("主采集器无输出，已自动切换到备用采集器");
+                _useAlt = true;
+                RestartCore();
+                if (WaitOrGiveUp(self, 12)) { Settle(); return; }
+            }
+
+            // ② 备用也不行 → 清残留会话，回到主采集器再试一次
+            Note("备用采集器也无输出，已清理残留会话后重试主采集器");
+            _useAlt = false;
+            StopStaleSessions(true);
+            RestartCore();
+            if (WaitOrGiveUp(self, 12)) { Settle(); return; }
+
+            // ③ 两个都不行：收手。继续折腾只会反复开关系统 trace 会话，
+            //    代价大于收益，把现场留下来供诊断。
+            Note("主用与备用采集器均无输出"
+                 + (_diagSessions.Length > 0 ? "；当时会话：" + _diagSessions : "")
+                 + "；建议重启系统后再试");
+        }
+
+        /// <summary>
+        /// 等通路恢复。返回 true 表示不必再往下走了 ——
+        /// 要么表头已经出来了，要么看门狗被停/进程已退出。
+        /// </summary>
+        private bool WaitOrGiveUp(Thread self, int seconds)
+        {
+            for (int i = 0; i < seconds / 2; i++)
+            {
+                Thread.Sleep(2000);
+                if (!ReferenceEquals(_watchdog, self)) return true;
+                var p = _proc;
+                if (p == null) return true;
+                if (RawLineCount > 0) return true;
+                try { if (p.HasExited) return true; } catch (Exception) { return true; }
+            }
+            return false;
+        }
+
+        private void RestartCore()
+        {
+            var p = _proc;
+            _proc = null;
+            if (p != null)
+            {
+                try { ForceKill(p); } catch (Exception) { }
+                try { p.Dispose(); } catch (Exception) { }
+            }
+            Thread.Sleep(400);
+            StartProcess();
+        }
+
+        /// <summary>写一条采集器状态说明（与 _lastError 分开：这不是故障，是切换记录）。</summary>
+        private void Note(string text)
+        {
+            lock (_gate) { _engineNote = text; }
+            try { App.LogInfo("Capture", text + "（当前：" + EngineName + "）"); } catch (Exception) { }
+        }
+
+        /// <summary>通路恢复后把切换记录收掉，避免界面一直挂着历史提示。</summary>
+        private void Settle()
+        {
+            if (RawLineCount <= 0) return;
+            lock (_gate) { if (!string.IsNullOrEmpty(_engineNote)) _engineNote = ""; }
+        }
+
         // 会话名统一是 PerfOverlay_ + 10 位十六进制（见 StartProcess）。
         private static readonly Regex StaleSessionRe =
             new Regex(@"PerfOverlay_[0-9a-fA-F]{10}", RegexOptions.Compiled);
+
+        // 早期版本用过不带随机后缀、甚至让 PresentMon 自取名的会话。
+        // 这些残留同样会堵死新会话，但 PerfOverlay_[hex10] 的正则扫不到它们，
+        // 于是「清过了却还是没清干净」。深清时按前缀兜底扫一遍。
+        private static readonly Regex LegacyPmSessionRe =
+            new Regex(@"(?im)^\s*((?:PerfOverlay|PresentMon)\w*)", RegexOptions.Compiled);
+
+        // 最近一次深清时看到的会话清单（只用于报错文案，不做任何停止动作）。
+        private string _diagSessions = "";
+
+        // 采集器切换记录（主→备、清会话等），与故障 _lastError 分开存。
+        private string _engineNote = "";
 
         /// <summary>
         /// 杀不干净就再来一次：Kill() 抛异常时退回 taskkill /F。
@@ -326,6 +599,34 @@ namespace PerfOverlay.Services
             catch (Exception) { return false; }
         }
 
+        /// <summary>
+        /// 按当前引擎拼命令行。
+        ///
+        /// 2.x 与 1.x 只差两处，但两处都致命：
+        ///   ① 参数前缀：1.x 是单横线（-output_stdout），传双横线会被当成未知参数直接退出；
+        ///   ② 参数本身也不同名：1.x 没有 -v1_metrics（默认就是 v1 指标）、
+        ///      没有 -no_console_stats（控制台统计开关叫 -no_top）、
+        ///      没有 --set_circular_buffer_size（2.x 才引入的环形缓冲）。
+        /// 还有一个反直觉的坑：1.x 的 -no_csv 与 -output_stdout **互斥**，一起给会让
+        /// stdout 失效（stderr 只留一句 warning，stdout 只剩 Started/Stopped recording），
+        /// 所以绝不能加 -no_csv。实测单独给 -output_stdout 不会在工作目录留 CSV 文件。
+        /// 会话名与进程过滤两边同名，可以共用。
+        ///
+        /// 指标口径不受影响：CSV 列名两边一致，解析管线一行都不用改。
+        /// </summary>
+        private string BuildArgs()
+        {
+            if (!string.IsNullOrEmpty(ArgsOverride)) return ArgsOverride.Replace("{session}", _sessionName);
+
+            if (_useAlt && HasAlt)
+                return "-output_stdout -no_top "
+                     + "-session_name " + _sessionName + " -exclude PerfOverlay.exe";
+
+            return "--output_stdout --no_console_stats --v1_metrics "
+                 + "--set_circular_buffer_size " + _bufferSize + " "
+                 + "--session_name " + _sessionName + " --exclude PerfOverlay.exe";
+        }
+
         private bool StartProcess()
         {
             try
@@ -337,11 +638,15 @@ namespace PerfOverlay.Services
                 StopStaleSessions();
 
                 _lostEvents = 0;
+                _errText.Length = 0;
+                _rawText.Length = 0;
+                _rawCount = 0;
 
                 _sessionName = "PerfOverlay_" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                string exe = CurrentExe;
                 var psi = new ProcessStartInfo
                 {
-                    FileName = _exePath,
+                    FileName = exe,
                     // ── 不要加 --exclude_dropped ──────────────────────────────
                     // PresentMon 把「没追踪到真正显示到屏幕」的帧判为 Dropped=1。
                     // 而 Independent Flip / 覆盖层 / Electron 这类路径上，
@@ -353,15 +658,13 @@ namespace PerfOverlay.Services
                     // 会话名每次唯一：靠 --stop_existing_session 清残留并不可靠（实测清不掉的
                     // 僵死会话会让之后每次启动都报 0xC0000035，帧数永久 N/A）。
                     // 残留由 Stop() 里 PresentMon 自带的 --terminate_existing_session 收尾。
-                    Arguments = "--output_stdout --no_console_stats --v1_metrics "
-                          + "--set_circular_buffer_size " + _bufferSize + " "
-                          + "--session_name " + _sessionName + " --exclude PerfOverlay.exe",
+                    Arguments = BuildArgs(),
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                     StandardOutputEncoding = Encoding.UTF8,
-                    WorkingDirectory = Path.GetDirectoryName(_exePath)
+                    WorkingDirectory = Path.GetDirectoryName(exe)
                 };
 
                 var p = new Process { StartInfo = psi };
@@ -375,6 +678,7 @@ namespace PerfOverlay.Services
                     lock (_gate)
                     {
                         if (sbErr.Length < 800) sbErr.AppendLine(e.Data);
+                        if (_errText.Length < 4096) _errText.AppendLine(e.Data);
                         if (overflow && lost > 0)
                         {
                             _lostEvents = lost;
@@ -387,6 +691,12 @@ namespace PerfOverlay.Services
                 p.OutputDataReceived += (s, e) =>
                 {
                     if (e.Data == null) return;
+                    lock (_gate)
+                    {
+                        _rawCount++;
+                        if (_rawCount <= 4 && _rawText.Length < 1200)
+                            _rawText.AppendLine(e.Data.Length > 400 ? e.Data.Substring(0, 400) + "…" : e.Data);
+                    }
                     HandleLine(e.Data);
                 };
 
@@ -395,6 +705,7 @@ namespace PerfOverlay.Services
                 p.BeginErrorReadLine();
 
                 _proc = p;
+                _startedAtUtc = DateTime.UtcNow;
 
                 // 1.6 秒后仍未存活，把 stderr 当失败原因记下来（access denied 就在这里）
                 ThreadPool.QueueUserWorkItem(_ =>
@@ -839,10 +1150,16 @@ namespace PerfOverlay.Services
 
         public void Stop()
         {
+            StopWatchdog();
             var p = _proc;
             _proc = null;
             string session = _sessionName;
             _sessionName = "";
+
+            // 收尾必须用「启动它的那个二进制 + 那套参数风格」，
+            // 用错引擎的话 --terminate_existing_session 打在另一份 exe 上，会话清不掉。
+            string exe = CurrentExe;
+            bool alt = _useAlt && HasAlt;
 
             if (p != null)
             {
@@ -859,13 +1176,15 @@ namespace PerfOverlay.Services
             // 强杀不会通知内核回收 ETW 会话。用 PresentMon 自带的开关把本次会话名
             // 显式停掉（实测能把 logman 里那条残留会话清成「找不到数据收集器集」）。
             // 不清的话，同名会话残留 + 固定名字 = 下次启动必然 0xC0000035。
-            if (session.Length == 0 || !File.Exists(_exePath)) return;
+            if (session.Length == 0 || !File.Exists(exe)) return;
             try
             {
                 var psi = new ProcessStartInfo
                 {
-                    FileName = _exePath,
-                    Arguments = "--session_name " + session + " --terminate_existing_session --no_csv",
+                    FileName = exe,
+                    Arguments = alt
+                        ? "-session_name " + session + " -terminate_existing -no_csv"
+                        : "--session_name " + session + " --terminate_existing_session --no_csv",
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };

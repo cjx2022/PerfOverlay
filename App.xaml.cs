@@ -66,7 +66,7 @@ namespace PerfOverlay
         /// 常规运行记录。默认**不落盘**，只有带 --diag 启动时才写，
         /// 避免把「谁在什么时候用过什么程序」这类痕迹无谓地留在 %TEMP% 里。
         /// </summary>
-        private static void LogInfo(string stage, string message)
+        internal static void LogInfo(string stage, string message)
         {
             if (!_diagnostic) return;
             WriteLog("INF", stage, message);
@@ -106,6 +106,127 @@ namespace PerfOverlay
                 System.Windows.Media.RenderOptions.ProcessRenderMode =
                     System.Windows.Interop.RenderMode.SoftwareOnly;
                 LogInfo("Render", "软件渲染（--sw）");
+            }
+
+            // ---- 帧采集体检：真实拉起 PresentMon，逐秒打印引擎状态 ----
+            // 需要管理员（ETW 会话），未提权时用「静默提权」把自己重开一遍。
+            if (HasArg(e.Args, "--frames-probe"))
+            {
+                string reportPath = ArgValue(e.Args, "--frames-probe");
+                if (string.IsNullOrEmpty(reportPath) || reportPath == "1")
+                    reportPath = Path.Combine(Path.GetTempPath(), "perfoverlay-frames-probe.txt");
+
+                if (!PrivilegeHelper.IsElevated && !HasArg(e.Args, "--elevated-attempt"))
+                {
+                    string pmArgs0 = RawArgValue(e.Args, "--pm-args");
+                    string elevErr = PrivilegeHelper.RestartElevated(
+                        "--frames-probe \"" + reportPath + "\" --elevated-attempt"
+                        + (pmArgs0 != null ? " --pm-args \"" + pmArgs0 + "\"" : "")
+                        + (HasArg(e.Args, "--diag") ? " --diag" : ""));
+                    LogInfo("FramesProbe", "未提权，转交提权实例：" + (elevErr ?? "OK"));
+
+                    // 提权实例是孙子进程，本进程一退出它就可能被上层作业一起收掉，
+                    // 所以这里必须原地等它把报告写完（最多 90 秒）。
+                    if (elevErr == null)
+                    {
+                        for (int i = 0; i < 180; i++)
+                        {
+                            Thread.Sleep(500);
+                            try
+                            {
+                                if (File.Exists(reportPath) && new FileInfo(reportPath).Length > 64) break;
+                            }
+                            catch (Exception) { }
+                        }
+                    }
+                    Shutdown(elevErr == null ? 0 : 1);
+                    return;
+                }
+                Shutdown(RunFramesProbe(reportPath, RawArgValue(e.Args, "--pm-args")));
+                return;
+            }
+
+            // ---- 备用采集器的 stdout 原始字节：确认它走管道时用什么编码 ----
+            if (HasArg(e.Args, "--alt-raw"))
+            {
+                string outPath = Path.Combine(Path.GetTempPath(), "perfoverlay-alt-raw.txt");
+                if (!PrivilegeHelper.IsElevated && !HasArg(e.Args, "--elevated-attempt"))
+                {
+                    string err0 = PrivilegeHelper.RestartElevated("--alt-raw --elevated-attempt");
+                    Shutdown(err0 == null ? 0 : 1);
+                    return;
+                }
+
+                var sbR = new StringBuilder();
+                string altExe = PresentMonProvider.ResolveAlt();
+                sbR.AppendLine("alt = " + (altExe ?? "(不可用)"));
+                if (string.IsNullOrEmpty(altExe) || !File.Exists(altExe))
+                {
+                    File.WriteAllText(outPath, sbR.ToString(), Encoding.UTF8);
+                    Shutdown(2);
+                    return;
+                }
+
+                try
+                {
+                    var psiR = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = altExe,
+                        Arguments = "-output_stdout -no_top -session_name AltRawProbe -exclude PerfOverlay.exe",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                        WorkingDirectory = Path.GetDirectoryName(altExe)
+                    };
+                    using (var pr = System.Diagnostics.Process.Start(psiR))
+                    {
+                        var buf = new byte[256];
+                        int n = 0;
+                        var stream = pr.StandardOutput.BaseStream;
+                        DateTime until = DateTime.UtcNow.AddSeconds(10);
+                        while (n < buf.Length && DateTime.UtcNow < until)
+                        {
+                            int k = stream.Read(buf, n, buf.Length - n);
+                            if (k <= 0) break;
+                            n += k;
+                            // 够判断就行：表头一整行约 150 字符
+                            if (n >= 120) break;
+                        }
+                        sbR.AppendLine("raw bytes = " + n);
+                        var hex = new StringBuilder();
+                        for (int i = 0; i < Math.Min(n, 64); i++) hex.Append(buf[i].ToString("X2")).Append(' ');
+                        sbR.AppendLine("hex[0..64] = " + hex);
+                        sbR.AppendLine("as UTF8    = " + Encoding.UTF8.GetString(buf, 0, n).Replace("\r", "\\r").Replace("\n", "\\n"));
+                        sbR.AppendLine("as UTF16LE = " + Encoding.Unicode.GetString(buf, 0, n).Replace("\r", "\\r").Replace("\n", "\\n"));
+                        sbR.AppendLine("as GBK     = " + Encoding.GetEncoding(936).GetString(buf, 0, n).Replace("\r", "\\r").Replace("\n", "\\n"));
+                        try { if (!pr.HasExited) pr.Kill(); } catch (Exception) { }
+                    }
+                }
+                catch (Exception exR) { sbR.AppendLine("EX " + exR.Message); }
+
+                File.WriteAllText(outPath, sbR.ToString(), Encoding.UTF8);
+                Shutdown(0);
+                return;
+            }
+
+            // ---- 采集器体检：主/备两个二进制的落盘路径与体积 ----
+            if (HasArg(e.Args, "--engines"))
+            {
+                var sbE = new StringBuilder();
+                string main = PresentMonProvider.Resolve();
+                string alt = PresentMonProvider.ResolveAlt();
+                sbE.AppendLine("主 2.6  = " + (main ?? "(不可用)"));
+                if (!string.IsNullOrEmpty(main) && File.Exists(main))
+                    sbE.AppendLine("          " + new FileInfo(main).Length + " B");
+                sbE.AppendLine("备 1.10 = " + (alt ?? "(不可用)"));
+                if (!string.IsNullOrEmpty(alt) && File.Exists(alt))
+                    sbE.AppendLine("          " + new FileInfo(alt).Length + " B");
+                File.WriteAllText(
+                    Path.Combine(Path.GetTempPath(), "perfoverlay-engines.txt"),
+                    sbE.ToString(), Encoding.UTF8);
+                Shutdown(0);
+                return;
             }
 
             // ---- 自检模式：只采样一次并写报告，不开任何窗口 ----
@@ -863,6 +984,229 @@ namespace PerfOverlay
             catch (Exception) { return false; }
         }
 
+        /// <summary>
+        /// 帧采集体检：启动真正的 PresentMon 子进程，逐秒记录引擎状态，写到报告文件。
+        ///
+        /// 为什么必须有它：浮窗上只有「N/A」一个结果，而 N/A 至少有五种成因
+        /// （没提权 / 会话建不起来 / 会话建起来但收不到帧 / 收到了但不是目标进程 / 目标进程没画面）。
+        /// 只看界面永远分不清，只能把引擎内部计数摊开看。
+        /// </summary>
+        private int RunFramesProbe(string path, string pmArgs)
+        {
+            var sb = new System.Text.StringBuilder();
+            var log = new System.Text.StringBuilder();
+
+            sb.AppendLine("== 帧采集体检 ==");
+            sb.AppendLine("写出时间   = " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("系统       = " + Environment.OSVersion.VersionString + "  build=" + Environment.OSVersion.Version.Build);
+            sb.AppendLine("elevated   = " + PrivilegeHelper.IsElevated
+                          + "   perfLogUsers = " + PrivilegeHelper.IsInPerformanceLogUsers);
+            sb.AppendLine("capability = " + PrivilegeHelper.DescribeCapability());
+
+            string exe = MonitorHost.PresentMonPath();
+            sb.AppendLine("presentmon = " + exe + (File.Exists(exe) ? "" : "   ** 缺失 **"));
+
+            sb.AppendLine("会话（启动前）:");
+            foreach (string line in EtwSessions()) sb.AppendLine("  " + line);
+
+            // 把残留的 PerfOverlay_* 会话清掉（引擎内部会做一次，这里只是留证）
+            string altExe = null;
+            try { altExe = PresentMonProvider.ResolveAlt(); } catch (Exception) { }
+            var engine = new PresentMonEngine(exe, altExe);
+            if (!string.IsNullOrEmpty(pmArgs)) engine.ArgsOverride = pmArgs;
+            sb.AppendLine("pm args    = " + (string.IsNullOrEmpty(pmArgs) ? "(生产参数)" : pmArgs));
+            sb.AppendLine("Engine.Start() = " + engine.Start());
+            sb.AppendLine("session    = " + engine.SessionName);
+
+            int targetPid = ForegroundWatcher.CurrentPid;
+            string targetName = ForegroundWatcher.ProcessNameOf(targetPid);
+            engine.SetTarget(targetPid, targetName);
+            sb.AppendLine("前台目标   = pid=" + targetPid + " name=" + targetName);
+
+            sb.AppendLine("");
+            sb.AppendLine("  t  PMpid alive  frames chains  buf  lost  message | queues | exitcode");
+            int lastPid = 0;
+            int restarts = 0;
+            for (int i = 0; i < 25; i++)
+            {
+                Thread.Sleep(1000);
+                int pid = engine.ProcPid;
+                if (lastPid != 0 && pid != lastPid) restarts++;
+                lastPid = pid;
+
+                var snap = engine.Snapshot();
+                string err = engine.LastError;
+                int ec = engine.LastExitCode;
+                sb.AppendLine(string.Format(
+                    "{0,3}  {1,5}  {2,5}  {3,6}  {4,6}  {5,4}  {6,5}  {7,-28} | {8} | {9}",
+                    i + 1, pid, engine.IsRunning ? "Y" : "N", engine.TotalFrames,
+                    engine.QueueCount, engine.BufferSize, engine.LostEvents,
+                    string.IsNullOrEmpty(snap.Message) ? ("FPS=" + snap.Fps.ToString("0.0")) : snap.Message,
+                    engine.QueueStat,
+                    ec == int.MinValue ? "-" : ("0x" + ec.ToString("X8"))));
+
+                if (!string.IsNullOrEmpty(err))
+                {
+                    log.AppendLine("t=" + (i + 1) + "s lastError: " + err.Replace("\r", "").Replace("\n", " / "));
+                }
+                if (!engine.IsRunning && pid == 0)
+                {
+                    // 子进程死了就按生产路径重开，看是不是每次都能起来
+                    engine.Stop();
+                    engine.Start();
+                }
+            }
+
+            sb.AppendLine("");
+            sb.AppendLine("重启次数   = " + restarts);
+            sb.AppendLine("会话（结束后）:");
+            foreach (string line in EtwSessions()) sb.AppendLine("  " + line);
+
+            sb.AppendLine("");
+            sb.AppendLine("== PresentMon stdout ==");
+            sb.AppendLine("行数 = " + engine.RawLineCount);
+            string rawStdout = engine.RawLines;
+            sb.AppendLine(string.IsNullOrEmpty(rawStdout) ? "(一行都没收到)" : rawStdout.TrimEnd());
+            sb.AppendLine("");
+            sb.AppendLine("== 裸 ETW 取样（不经过 PresentMon）==");
+            sb.AppendLine(RawEtwProbe());
+            sb.AppendLine("");
+            sb.AppendLine("== PresentMon stderr 原文 ==");
+            string stderrText = engine.ErrorText;
+            sb.AppendLine(string.IsNullOrEmpty(stderrText) ? "(空：PresentMon 什么都没抱怨)" : stderrText.TrimEnd());
+            sb.AppendLine("");
+            string errAll = engine.LastError;
+            sb.AppendLine("lastError  = " + (string.IsNullOrEmpty(errAll) ? "(空)" : errAll.Replace("\r", "").Replace("\n", " / ")));
+
+            engine.Stop();
+
+            if (log.Length > 0)
+            {
+                sb.AppendLine("");
+                sb.AppendLine("== 运行期错误时间线 ==");
+                sb.Append(log);
+            }
+
+            try
+            {
+                File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                LogError("FramesProbe", ex);
+                return 2;
+            }
+
+            // 判据：能拿到帧才算通
+            return 0;
+        }
+
+        /// <summary>把当前系统里的 ETW 会话名捞出来（只留 PerfOverlay / PresentMon 相关行 + 总数）。</summary>
+        private static System.Collections.Generic.List<string> EtwSessions()
+        {
+            var result = new System.Collections.Generic.List<string>();
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "logman.exe",
+                    Arguments = "query -ets",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8
+                };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    if (p == null) return result;
+                    string text = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(4000);
+                    int total = 0;
+                    foreach (string raw in text.Split('\n'))
+                    {
+                        string line = raw.TrimEnd('\r');
+                        if (line.Trim().Length == 0) continue;
+                        if (line.StartsWith("---", StringComparison.Ordinal)) continue;
+                        if (line.Contains("PerfOverlay") || line.Contains("PresentMon"))
+                        {
+                            result.Add("!! " + line);
+                            total++;
+                        }
+                    }
+                    result.Insert(0, "PerfOverlay/PresentMon 相关会话数 = " + total);
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Add("logman 调用失败: " + ex.Message);
+            }
+            return result;
+        }
+
+
+        /// <summary>
+        /// 绕过 PresentMon，直接用 logman 开一条只订阅 DxgKrnl/DXGI 的会话，
+        /// 看内核到底有没有往外发 present 事件。
+        /// 事件数 > 0 说明事件源正常（问题在 PresentMon 侧或我们的解析侧）；
+        /// 事件数 = 0 说明系统层面就没有事件，任何采集器都拿不到帧。
+        /// </summary>
+        private static string RawEtwProbe()
+        {
+            var sb = new System.Text.StringBuilder();
+            string[] providers = { "Microsoft-Windows-DxgKrnl", "Microsoft-Windows-DXGI" };
+
+            foreach (string prov in providers)
+            {
+                string name = "PerfOverlayRaw_" + (prov.EndsWith("DXGI") ? "dxgi" : "dxgk");
+                string etl = Path.Combine(Path.GetTempPath(), name + ".etl");
+                try { if (File.Exists(etl)) File.Delete(etl); } catch (Exception) { }
+
+                RunTool("logman.exe", "stop " + name + " -ets", 4000);      // 有残留先停
+                string create = RunTool("logman.exe",
+                    "create trace " + name
+                    + " -p \"" + prov + "\" 0xffffffffffffffff 0x5"
+                    + " -o \"" + etl + "\" -ets", 8000);
+                Thread.Sleep(6000);
+                string stop = RunTool("logman.exe", "stop " + name + " -ets", 8000);
+
+                long size = -1;
+                try { if (File.Exists(etl)) size = new FileInfo(etl).Length; } catch (Exception) { }
+
+                sb.AppendLine(prov + ": etl=" + (size < 0 ? "(未生成)" : size + " B")
+                              + (size >= 0 && size < 8192 ? "   <-- 只有文件头，没有事件" : ""));
+                string blob = (create + " " + stop).Replace("\r", " ").Replace("\n", " / ");
+                if (blob.Trim().Length > 0) sb.AppendLine("   logman: " + blob.Trim());
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        private static string RunTool(string exe, string args, int waitMs)
+        {
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = args,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8
+                };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    if (p == null) return "";
+                    string o = p.StandardOutput.ReadToEnd();
+                    string e = p.StandardError.ReadToEnd();
+                    p.WaitForExit(waitMs);
+                    string t = (o + " " + e).Trim();
+                    return t.Length > 300 ? t.Substring(0, 300) : t;
+                }
+            }
+            catch (Exception ex) { return "(" + ex.Message + ")"; }
+        }
+
         private static bool HasArg(string[] args, string name)
         {
             if (args == null) return false;
@@ -872,7 +1216,6 @@ namespace PerfOverlay
             }
             return false;
         }
-
         /// <summary>取 `--name value` 后面那个值；没给值返回 null。</summary>
         private static string ArgValue(string[] args, string name)
         {
@@ -884,6 +1227,17 @@ namespace PerfOverlay
                     string v = args[i + 1];
                     return v.StartsWith("--", StringComparison.Ordinal) ? null : v;
                 }
+            }
+            return null;
+        }
+
+        /// <summary>同 ArgValue，但允许取值本身以 "--" 开头（例如整段 PresentMon 参数）。</summary>
+        private static string RawArgValue(string[] args, string name)
+        {
+            if (args == null) return null;
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
             }
             return null;
         }

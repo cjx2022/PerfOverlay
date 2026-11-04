@@ -60,7 +60,11 @@ namespace PerfOverlay.Services
 
         public MonitorHost(string presentMonPath)
         {
-            Frames = new PresentMonEngine(presentMonPath);
+            // 备用采集器：主用（2.6）完全无输出时由引擎内的看门狗自动接管。
+            // 拿不到就传 null，引擎会退化成「没有备用」的单引擎模式，其余逻辑不变。
+            string alt = null;
+            try { alt = PresentMonProvider.ResolveAlt(); } catch (Exception) { }
+            Frames = new PresentMonEngine(presentMonPath, alt);
         }
 
         public string FramesDiagnostic
@@ -282,6 +286,12 @@ namespace PerfOverlay.Services
         public static string PresentMonPath()
         {
             return PresentMonProvider.Resolve();
+        }
+
+        /// <summary>备用采集器路径（PresentMon 1.10）；不可用时为 null。</summary>
+        public static string PresentMonAltPath()
+        {
+            try { return PresentMonProvider.ResolveAlt(); } catch (Exception) { return null; }
         }
     }
 }

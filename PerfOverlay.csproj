@@ -58,6 +58,8 @@
   -->
   <ItemGroup>
     <EmbeddedResource Include="tools\PresentMon.exe" LogicalName="PerfOverlay.PresentMon.exe" />
+    <!-- 备用采集器：2.6 静默零帧时自动接管，只换二进制不换解析管线 -->
+    <EmbeddedResource Include="resources\PresentMon110.exe" LogicalName="PerfOverlay.PresentMon110.exe" />
   </ItemGroup>
 
 </Project>
