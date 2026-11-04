@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace PerfOverlay.Services
@@ -99,6 +100,25 @@ namespace PerfOverlay.Services
 
         private string _lastError = "";
 
+        // ── 环形缓冲 ──────────────────────────────────────────────────────
+        // PresentMon 默认 present 事件缓冲只有 2048（KB）。本机实测：默认值下 10 秒
+        // 丢了 76465 个事件（stderr 明确报 "N ETW events were lost"），PresentMon
+        // 一行帧都吐不出来，浮窗永远 N/A —— 而进程本身活得好好的、CPU 一动不动，
+        // 看起来像「没在采集」，实际上是「采到了全被丢了」。
+        // 所以默认给 32768，并在检测到丢事件时翻倍（上限 131072）。
+        private int _bufferSize = DefaultBufferSize;
+        private int _lostEvents;
+
+        private const int DefaultBufferSize = 32768;
+        private const int MinBufferSize = 2048;
+        private const int MaxBufferSize = 131072;
+
+        /// <summary>本次会话丢弃的 ETW 事件数（0 表示没丢）。诊断 N/A 的关键指标。</summary>
+        public int LostEvents { get { lock (_gate) { return _lostEvents; } } }
+
+        /// <summary>当前使用的环形缓冲大小（KB）。</summary>
+        public int BufferSize { get { return _bufferSize; } }
+
         public bool IsRunning
         {
             get { var p = _proc; return p != null && !p.HasExited; }
@@ -168,10 +188,156 @@ namespace PerfOverlay.Services
             return StartProcess();
         }
 
+        /// <summary>
+        /// 清掉同目录下残留的 PresentMon 进程。
+        ///
+        /// 为什么必须有这一步：Stop() 里一旦 Kill() 抛异常（进程句柄已失效、权限被抢、
+        /// 或进程正好在建会话），那个子进程就没人管了 —— _proc 已经被置空，它成了孤儿，
+        /// 却还占着一个 ETW 会话。两个会话同时订阅同一个 DXGI provider 时，**双方都收不到
+        /// 事件**（实测两个进程的 CPU 都停在 0.0x 秒不动），表现就是「进程活着、权限也够、
+        /// 却永远 N/A」，而且每 60 秒还会再叠一个进来。
+        ///
+        /// 只杀 exe 路径与本程序完全一致的那个：别的软件也带 PresentMon 时不能误伤；
+        /// 路径读不到时（受保护进程）一律跳过，宁可漏杀不可错杀。
+        /// </summary>
+        private void KillOrphans()
+        {
+            try
+            {
+                string self = Path.GetFullPath(_exePath);
+                var all = Process.GetProcessesByName("PresentMon");
+                foreach (var q in all)
+                {
+                    try
+                    {
+                        string path = "";
+                        try { if (q.MainModule != null) path = q.MainModule.FileName; }
+                        catch (Exception) { path = ""; }
+                        if (path.Length == 0) continue;
+                        if (!string.Equals(Path.GetFullPath(path), self, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (_proc != null && q.Id == _proc.Id) continue;
+
+                        ForceKill(q);
+                    }
+                    catch (Exception) { }
+                    finally
+                    {
+                        try { q.Dispose(); } catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// 把系统里所有本程序留下的 ETW 会话清掉。
+        ///
+        /// 为什么非清不可：强杀进程不会让内核回收 trace session。残留会话会和新会话
+        /// 一起订阅同一个 DXGI present provider，**双方都收不到事件** —— 实测能堆到
+        /// 三条（PerfOverlay_0583ba2c03 / 526acc0797 / 8398ef0f3d 同时存在，而当时
+        /// 只有一个采集进程在跑）。表现就是界面上永远 N/A，进程却活得好好的、
+        /// CPU 一动不动，重启程序也不会好（会话不随进程退出）。
+        ///
+        /// 不依赖 --terminate_existing_session：那条路径在强杀场景下经常清不掉。
+        /// 直接问系统 logman 要会话清单，只认自己的 PerfOverlay_ 前缀，绝不碰别人的。
+        /// </summary>
+        private void StopStaleSessions()
+        {
+            var names = new List<string>();
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "logman.exe",
+                    Arguments = "query -ets",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.Default   // 中文系统的表头是 GBK
+                };
+                using (var q = Process.Start(psi))
+                {
+                    if (q == null) return;
+                    string text = q.StandardOutput.ReadToEnd();
+                    q.WaitForExit(3000);
+                    foreach (Match m in StaleSessionRe.Matches(text))
+                        if (!names.Contains(m.Value)) names.Add(m.Value);
+                }
+            }
+            catch (Exception) { return; }
+
+            foreach (string name in names)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "logman.exe",
+                        Arguments = "stop \"" + name + "\" -ets",
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
+                    };
+                    using (var s = Process.Start(psi))
+                    {
+                        if (s != null) s.WaitForExit(2000);
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        // 会话名统一是 PerfOverlay_ + 10 位十六进制（见 StartProcess）。
+        private static readonly Regex StaleSessionRe =
+            new Regex(@"PerfOverlay_[0-9a-fA-F]{10}", RegexOptions.Compiled);
+
+        /// <summary>
+        /// 杀不干净就再来一次：Kill() 抛异常时退回 taskkill /F。
+        /// 返回 true 表示进程确实已经退出 —— 调用方必须用这个返回值判断，
+        /// 不能假定 Kill() 成功。
+        /// </summary>
+        private static bool ForceKill(Process p)
+        {
+            if (p == null) return true;
+            try
+            {
+                if (p.HasExited) return true;
+                p.Kill();
+                if (p.WaitForExit(2000)) return true;
+            }
+            catch (Exception) { }
+
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "taskkill.exe",
+                    Arguments = "/F /PID " + p.Id,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (var t = Process.Start(psi))
+                {
+                    if (t != null) t.WaitForExit(2500);
+                }
+                return p.WaitForExit(1500);
+            }
+            catch (Exception) { return false; }
+        }
+
         private bool StartProcess()
         {
             try
             {
+                // 先清场：上一轮留下的孤儿会和新会话抢同一个 provider，两个都收不到帧
+                KillOrphans();
+                // 再把内核里残留的旧会话停掉 —— 僵尸会话比僵尸进程更难发现：
+                // 进程列表里只有一个 PresentMon，logman 里却有仨。
+                StopStaleSessions();
+
+                _lostEvents = 0;
+
                 _sessionName = "PerfOverlay_" + Guid.NewGuid().ToString("N").Substring(0, 10);
                 var psi = new ProcessStartInfo
                 {
@@ -188,7 +354,8 @@ namespace PerfOverlay.Services
                     // 僵死会话会让之后每次启动都报 0xC0000035，帧数永久 N/A）。
                     // 残留由 Stop() 里 PresentMon 自带的 --terminate_existing_session 收尾。
                     Arguments = "--output_stdout --no_console_stats --v1_metrics "
-                              + "--session_name " + _sessionName + " --exclude PerfOverlay.exe",
+                          + "--set_circular_buffer_size " + _bufferSize + " "
+                          + "--session_name " + _sessionName + " --exclude PerfOverlay.exe",
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -203,7 +370,19 @@ namespace PerfOverlay.Services
                 p.ErrorDataReceived += (s, e) =>
                 {
                     if (e.Data == null) return;
-                    lock (_gate) { if (sbErr.Length < 800) sbErr.AppendLine(e.Data); }
+                    int lost;
+                    bool overflow = TryReadLostEvents(e.Data, out lost);
+                    lock (_gate)
+                    {
+                        if (sbErr.Length < 800) sbErr.AppendLine(e.Data);
+                        if (overflow && lost > 0)
+                        {
+                            _lostEvents = lost;
+                            // 缓冲被写爆：翻倍，这一次会话已经丢的数据救不回来，
+                            // 但下一次重启（RecycleIfStarved 60 秒）就能用更大的缓冲。
+                            if (_bufferSize < MaxBufferSize) _bufferSize *= 2;
+                        }
+                    }
                 };
                 p.OutputDataReceived += (s, e) =>
                 {
@@ -353,6 +532,26 @@ namespace PerfOverlay.Services
                 }
                 q.Push(t, ms);
             }
+        }
+
+        /// <summary>
+        /// 解析 stderr 里的丢事件告警：PresentMon 打印形如
+        /// "warning: 76465 ETW events were lost." —— 这行一旦出现，
+        /// 说明 present 事件缓冲被写爆，这段采集基本等于没有，必须放大缓冲重来。
+        /// </summary>
+        private static bool TryReadLostEvents(string line, out int lost)
+        {
+            lost = 0;
+            const string tail = "ETW events were lost";
+            int at = line.IndexOf(tail, StringComparison.OrdinalIgnoreCase);
+            if (at <= 0) return false;
+
+            int end = at;
+            while (end > 0 && line[end - 1] == ' ') end--;
+            int start = end;
+            while (start > 0 && line[start - 1] >= '0' && line[start - 1] <= '9') start--;
+            if (start >= end) return false;
+            return int.TryParse(line.Substring(start, end - start), out lost);
         }
 
         /// <summary>手写整数解析：热路径上避免 Substring 分配。</summary>
@@ -647,15 +846,13 @@ namespace PerfOverlay.Services
 
             if (p != null)
             {
-                try
+                // 必须确认它真的死了。原来只 Kill() 一次、异常吞掉，
+                // 失败时进程留下来成了孤儿，还占着 ETW 会话（见 KillOrphans 的说明）。
+                bool dead = ForceKill(p);
+                if (!dead)
                 {
-                    if (!p.HasExited)
-                    {
-                        p.Kill();
-                        p.WaitForExit(2000);
-                    }
+                    lock (_gate) { _lastError = "旧的 PresentMon 未能结束（PID " + p.Id + "）"; }
                 }
-                catch (Exception) { }
                 try { p.Dispose(); } catch (Exception) { }
             }
 
@@ -685,6 +882,10 @@ namespace PerfOverlay.Services
                 }
             }
             catch (Exception) { }
+
+            // 上面那条只认「本次会话名」，历史遗留和终止失败的情况它救不了。
+            // 退出时再全量扫一遍，别把僵尸会话留给下一次启动。
+            StopStaleSessions();
         }
 
         public void Dispose()
