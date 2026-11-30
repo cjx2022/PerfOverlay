@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Management;
 
@@ -18,7 +18,7 @@ namespace PerfOverlay.Services
     {
         private bool _tried;
         private bool _ok;
-        private string _why = "未探测";
+        private string _why = L10n.T("L.WhyNotProbed");
         private string _sensorName = "";
 
         /// <summary>热区数量（多个热区时我们取最高的那个，通常是 CPU）。</summary>
@@ -48,7 +48,7 @@ namespace PerfOverlay.Services
             if (ReadOnce(out t, out why))
             {
                 _ok = true;
-                _why = "正常";
+                _why = L10n.T("L.WhyOk");
                 return true;
             }
 
@@ -116,7 +116,7 @@ namespace PerfOverlay.Services
 
                     if (zones.Count == 0)
                     {
-                        why = "固件没有暴露 ACPI 温度热区";
+                        why = L10n.T("L.WhyNoAcpiZone");
                         return false;
                     }
 
@@ -127,7 +127,7 @@ namespace PerfOverlay.Services
                     // 明显是主板/环境温度的读数（< 20℃）对 CPU 没参考价值
                     if (celsius < 20)
                     {
-                        why = string.Format("ACPI 热区读数异常（{0:0.0} ℃），不像 CPU 温度", celsius);
+                        why = L10n.F("L.WhyAcpiOdd", celsius);
                         return false;
                     }
                     return true;
@@ -136,12 +136,12 @@ namespace PerfOverlay.Services
             catch (ManagementException ex)
             {
                 // 典型：Not supported（BIOS 没实现 _TZ）
-                why = "ACPI 热区不可用：" + ex.Message;
+                why = L10n.F("L.WhyAcpiNo", ex.Message);
                 return false;
             }
             catch (Exception ex)
             {
-                why = "ACPI 热区读取失败：" + ex.Message;
+                why = L10n.F("L.WhyAcpiFail", ex.Message);
                 return false;
             }
         }

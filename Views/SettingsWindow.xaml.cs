@@ -49,6 +49,13 @@ namespace PerfOverlay.Views
             ApplyLogo();
             Loaded += (s, a) => ApplyLogo();
 
+            RefreshLangUi();
+
+            // 定宽必须紧跟在 RefreshLangUi 之后、第一次布局之前：
+            // 切换语言时按钮宽度不变，用户点「中/Eng」才不会有整排按钮平移的跳动。
+            LockFooterWidths();
+            LockLabelColumn();
+
             // 采集状态是活的：自动恢复会在后台把「恢复中 → 采集中」走一遍，
             // 面板必须自己跟着变，否则用户盯着一个「采集中」看不出程序到底有没有在救。
             _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -68,6 +75,69 @@ namespace PerfOverlay.Views
         public System.Windows.FrameworkElement[] PositionButtons()
         {
             return new System.Windows.FrameworkElement[] { PosLeft, PosCenter, PosRight };
+        }
+
+        /// <summary>诊断用：取三档按钮模板里那圈 Border 的实际参数与位置。</summary>
+        public string PosBorderDebug()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var b in PositionButtons())
+            {
+                var ctrl = b as System.Windows.Controls.Control;
+                var bd = ctrl == null ? null : ctrl.Template.FindName("Bd", ctrl) as System.Windows.Controls.Border;
+                var p = b.TransformToAncestor(this).Transform(new System.Windows.Point(0, 0));
+                sb.Append(b.Name).Append(":x=").Append(p.X.ToString("0.0"))
+                  .Append(",w=").Append(b.ActualWidth.ToString("0.0"))
+                  .Append(",r=").Append(bd == null ? "?" : bd.CornerRadius.ToString())
+                  .Append(",t=").Append(bd == null ? "?" : bd.BorderThickness.ToString())
+                  .Append("  ");
+            }
+            double kids = 0;
+            foreach (var c in PosRow.Children)
+            {
+                var fe = c as System.Windows.FrameworkElement;
+                if (fe == null) continue;
+                kids += fe.ActualWidth + fe.Margin.Left + fe.Margin.Right;
+            }
+            sb.Append(" | PosRow:x=").Append(PosRow.TransformToAncestor(this).Transform(new System.Windows.Point(0, 0)).X.ToString("0.0"))
+              .Append(",w=").Append(PosRow.ActualWidth.ToString("0.0"))
+              .Append(",kids=").Append(kids.ToString("0.0"))
+              .Append(",align=").Append(PosRow.HorizontalAlignment);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 诊断用：按钮组的「富余宽度」= PosRow 实际宽 - 三枚按钮含外边距的总宽。
+        ///
+        /// 判断首枚按钮的左边框会不会被裁，靠的不是 HorizontalAlignment 枚举值，
+        /// 而是**列到底够不够宽**：富余为负就说明按钮组溢出容器，
+        /// WPF 会把贴着边界那一侧（首枚）的 1px 边框和圆角裁掉。
+        /// 这条比「对齐方式是不是 Left」更能反映真实原因 —— 换成 Stretch 也能过。
+        /// </summary>
+        public double PosRowSlack
+        {
+            get
+            {
+                double kids = 0;
+                foreach (var c in PosRow.Children)
+                {
+                    var fe = c as System.Windows.FrameworkElement;
+                    if (fe == null) continue;
+                    kids += fe.ActualWidth + fe.Margin.Left + fe.Margin.Right;
+                }
+                return PosRow.ActualWidth - kids;
+            }
+        }
+
+        /// <summary>诊断用：位置按钮组必须左对齐，右对齐会裁掉首枚按钮的左边框。</summary>
+        public System.Windows.HorizontalAlignment PosRowAlignment { get { return PosRow.HorizontalAlignment; } }
+
+        /// <summary>诊断用：「文字颜色 / Text color」文字末尾到第一个色块左边缘的间距。</summary>
+        public double ColorLabelGap()
+        {
+            var r = TxtTextColor.TransformToAncestor(this).Transform(new System.Windows.Point(TxtTextColor.ActualWidth, 0));
+            var s = Sw0.TransformToAncestor(this).Transform(new System.Windows.Point(0, 0));
+            return s.X - r.X;
         }
 
         /// <summary>诊断用：四张卡片的实际布局矩形，供「是否对齐」的数值断言。</summary>
@@ -112,8 +182,104 @@ namespace PerfOverlay.Views
             return new System.Windows.FrameworkElement[] { ChkLock, ChkThrough, ChkStartup, ChkTray };
         }
 
-        /// <summary>诊断用：右下底栏（版本与更新 / 恢复默认 / 完成）。</summary>
+        /// <summary>诊断用：底栏（语言 / 版本与更新 / 恢复默认 / 完成）。</summary>
         public System.Windows.FrameworkElement FooterRowElement { get { return FooterRow; } }
+
+        /// <summary>
+        /// 诊断用：底栏四个按钮，顺序 = 语言 / 版本与更新 / 恢复默认 / 完成。
+        /// 切换语言时它们的文案宽度全都会变，「右对齐 StackPanel」下就会整排左右平移。
+        /// </summary>
+        public System.Windows.FrameworkElement[] FooterButtons()
+        {
+            return new System.Windows.FrameworkElement[] { BtnLang, BtnAbout, BtnDefaults, BtnDone };
+        }
+
+        /// <summary>
+        /// 诊断用：全窗「会随语言重排」的控件几何快照。
+        /// 格式 name:x,y,w,h;，切换语言前后各取一次、逐项比对，
+        /// 就能把「按钮漂移」这种肉眼只能说"感觉动了"的问题变成毫米级差值。
+        /// 只取有名字的固定控件，不遍历整棵树 —— 依赖采样的东西（状态行文字）本来就会变。
+        /// </summary>
+        public string GeometrySnapshot()
+        {
+            var sb = new System.Text.StringBuilder();
+            Action<string, System.Windows.FrameworkElement> add = (name, fe) =>
+            {
+                if (fe == null) return;
+                System.Windows.Point p;
+                try { p = fe.TransformToAncestor(this).Transform(new System.Windows.Point(0, 0)); }
+                catch (Exception) { return; }
+                sb.Append(name).Append(':')
+                  .Append(p.X.ToString("0.0")).Append(',')
+                  .Append(p.Y.ToString("0.0")).Append(',')
+                  .Append(fe.ActualWidth.ToString("0.0")).Append(',')
+                  .Append(fe.ActualHeight.ToString("0.0")).Append(';');
+            };
+
+            string[] footerNames = { "BtnLang", "BtnAbout", "BtnDefaults", "BtnDone" };
+            var fb = FooterButtons();
+            for (int i = 0; i < fb.Length; i++) add(footerNames[i], fb[i]);
+
+            string[] posNames = { "PosLeft", "PosCenter", "PosRight" };
+            var pb = PositionButtons();
+            for (int i = 0; i < pb.Length; i++) add(posNames[i], pb[i]);
+
+            string[] behNames = { "ChkLock", "ChkThrough", "ChkStartup", "ChkTray" };
+            var bs = BehaviorSwitches();
+            for (int i = 0; i < bs.Length; i++) add(behNames[i], bs[i]);
+
+            string[] metNames = { "ChkCpu", "ChkMem", "ChkFps", "ChkLow", "ChkFrameTime",
+                                  "ChkVram", "ChkClock", "ChkGpu", "ChkCpuTemp", "ChkGpuTemp" };
+            var ms = MetricSwitches();
+            for (int i = 0; i < ms.Length; i++) add(metNames[i], ms[i]);
+
+            string[] cardNames = { "CardDisplay", "CardAppearance", "CardBehavior", "CardFrame" };
+            var cs = Cards();
+            for (int i = 0; i < cs.Length; i++) add(cardNames[i], cs[i]);
+
+            add("TxtTextColor", TxtTextColor);
+            add("HotkeyBox", HotkeyBox);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 诊断用：开关的「轨道」矩形 —— 光比 CheckBox 的 Top 是不够的。
+        /// CheckBox 高度由内容撑开，同一行左右两个高度不等时（文字换行）Top 相同
+        /// 而轨道中心差一截，肉眼就是「左右两列开关没对齐」。
+        /// </summary>
+        public System.Windows.FrameworkElement[] SwitchTracks()
+        {
+            var list = new System.Collections.Generic.List<System.Windows.FrameworkElement>();
+            var all = new System.Collections.Generic.List<System.Windows.FrameworkElement>();
+            all.AddRange(MetricSwitches());
+            all.AddRange(BehaviorSwitches());
+            foreach (var fe in all)
+            {
+                var cb = fe as System.Windows.Controls.Control;
+                if (cb == null) continue;
+                var track = cb.Template == null ? null : cb.Template.FindName("Track", cb) as System.Windows.FrameworkElement;
+                list.Add(track);
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>诊断用：语言按钮，以及它里面「中」「Eng」两个词（验字色按当前语言区分）。</summary>
+        public System.Windows.FrameworkElement LangButtonElement { get { return BtnLang; } }
+        public System.Windows.Controls.TextBlock[] LangSegments()
+        {
+            return new System.Windows.Controls.TextBlock[] { TxtLangZh, TxtLangEn };
+        }
+
+        /// <summary>
+        /// 诊断用：走一遍和用户点按钮完全相同的路径（不是另写一份「切语言」），
+        /// 返回切换后的语言。自检靠它证明按钮真的接上了，而不只是长得对。
+        /// </summary>
+        public string ToggleLanguageForAudit()
+        {
+            OnLangClick(BtnLang, new RoutedEventArgs());
+            UpdateLayout();
+            return L10n.Current;
+        }
 
         /// <summary>诊断用：标题栏左侧 logo 与它右边的标题文字，用来验「画出来了且没压字」。</summary>
         public System.Windows.FrameworkElement[] HeaderLogoRow()
@@ -219,6 +385,7 @@ namespace PerfOverlay.Views
 
             _loading = false;
             RefreshPrivilegeUi();
+            RefreshLangUi();
         }
 
         /// <summary>
@@ -233,7 +400,7 @@ namespace PerfOverlay.Views
             ChkStartup.IsChecked = startupEnabled;
 
             DotStatus.Fill = StatusOk;
-            TxtFrameStatus.Text = "采集中（前台窗口）";
+            TxtFrameStatus.Text = L10n.T("L.StCapturing");
             TxtTarget.Text = "msedge.exe  (12044)";
             BtnElevate.Visibility = Visibility.Collapsed;
             BtnRecover.Visibility = Visibility.Collapsed;
@@ -261,44 +428,44 @@ namespace PerfOverlay.Views
             string tgt = host.FramesTarget ?? "";
             int tgtPid = host.FramesTargetPid;
             if (tgt.Length == 0)
-                TxtTarget.Text = "未锁定（等前台窗口出帧）";
+                TxtTarget.Text = L10n.T("L.TargetNone");
             else
                 TxtTarget.Text = tgtPid > 0 ? (tgt + "  (" + tgtPid + ")") : tgt;
 
             if (!host.Frames.PresentMonFound)
             {
-                SetStatus(StatusBad, "缺少 PresentMon.exe（tools 目录）");
+                SetStatus(StatusBad, L10n.T("L.StNoPresentMon"));
             }
             else if (!can)
             {
-                SetStatus(StatusWarn, "未授权，点下方按钮授权");
+                SetStatus(StatusWarn, L10n.T("L.StNoAuth"));
             }
             else if (health == "ok")
             {
-                SetStatus(StatusOk, "采集中（前台窗口）");
+                SetStatus(StatusOk, L10n.T("L.StCapturing"));
             }
             else if (health == "starting")
             {
-                SetStatus(StatusWarn, "采集启动中…");
+                SetStatus(StatusWarn, L10n.T("L.StStarting"));
             }
             else if (health == "recovering")
             {
-                SetStatus(StatusWarn, "正在恢复采集…");
+                SetStatus(StatusWarn, L10n.T("L.StRecovering"));
             }
             else if (health == "starved" || health == "stalled")
             {
-                SetStatus(StatusWarn, (note.Length > 0 ? note : "采集没有输出") + "，正在自动恢复…");
+                SetStatus(StatusWarn, L10n.F("L.StAutoRecover", note.Length > 0 ? note : L10n.T("L.StNoOutput")));
             }
             else if (health == "exhausted")
             {
                 // 自动恢复已经连着失败多次：退避到 60 秒一轮，别让用户干等，直接给按钮
-                SetStatus(StatusBad, (note.Length > 0 ? note : "采集失效") + "，点右侧「恢复」重试");
+                SetStatus(StatusBad, L10n.F("L.StRetry", note.Length > 0 ? note : L10n.T("L.StExhausted")));
             }
             else
             {
                 // 兜底：健康度还没算出来（启动最初的一瞬）
                 SetStatus(host.FramesRunning ? StatusOk : StatusBad,
-                          host.FramesRunning ? "采集中（前台窗口）" : "启动失败：" + host.FramesDiagnostic);
+                          host.FramesRunning ? L10n.T("L.StCapturing") : L10n.F("L.StStartFailed", host.FramesDiagnostic));
             }
 
             RefreshPrivilegeUi();
@@ -333,7 +500,7 @@ namespace PerfOverlay.Views
             if (_host == null) return;
 
             _host.RequestRecovery();
-            SetStatus(StatusWarn, "正在恢复采集…");
+            SetStatus(StatusWarn, L10n.T("L.StRecovering"));
 
             // 恢复本身很快，但按钮要按住两秒：否则连点会把刚建起来的会话又拆掉
             BtnRecover.IsEnabled = false;
@@ -366,12 +533,12 @@ namespace PerfOverlay.Views
             if (state == "not_installed")
             {
                 BtnTempWarn.Visibility = Visibility.Visible;
-                BtnTempWarn.ToolTip = "CPU 温度需要装一个驱动组件，点这里看说明";
+                BtnTempWarn.ToolTip = L10n.T("L.TempNeedDriver");
             }
             else if (state == "no_access")
             {
                 BtnTempWarn.Visibility = Visibility.Visible;
-                BtnTempWarn.ToolTip = "温度组件已装好，需要管理员权限才能读";
+                BtnTempWarn.ToolTip = L10n.T("L.TempNeedAdmin");
             }
             else
             {
@@ -490,7 +657,168 @@ namespace PerfOverlay.Views
             ThemeManager.Apply(CollectTheme());
             // logo 固定用蓝底那版，不随主题换；这里重取只是为了 DPI 可能变了（换显示器后）
             ApplyLogo();
+            // 语言按钮的字色取的是主题里的强调色/次要色，换主题后必须重取一次，
+            // 否则深色下会留着浅色那套（一个偏暗、几乎看不清）
+            RefreshLangUi();
             Emit();
+        }
+
+        // ==================================================================
+        // 界面语言
+        // ==================================================================
+
+        /// <summary>
+        /// 语言按钮的两个词用同一套主题色：当前语言用强调色、另一个用次要色。
+        /// 只在两处调 —— 初始绑定与主题切换（强调色本身是随主题变的）。
+        /// </summary>
+        private void RefreshLangUi()
+        {
+            if (TxtLangZh == null || TxtLangEn == null) return;
+            bool en = L10n.IsEnglish;
+            TxtLangZh.Foreground = Res(en ? "TextHint" : "AccentText");
+            TxtLangEn.Foreground = Res(en ? "AccentText" : "TextHint");
+            if (BtnLang != null) BtnLang.ToolTip = L10n.T("L.LangSwitchTip");
+        }
+
+        // ==================================================================
+        // 双语定宽：让「切换语言」不产生任何可见位移
+        //
+        // 底栏是一排右对齐的 Auto 宽度按钮。中文「版本与更新」比英文 "About" 宽 30 多 DIP，
+        // 反过来「恢复默认」又比 "Reset defaults" 窄 —— 换语言时整排总宽变化，
+        // 右对齐就把每个按钮都推得挪位置（实测「中/Eng」左移 36 DIP）。
+        // 用户点的是语言按钮，结果是整排按钮跑位，像点错了一样。
+        //
+        // 解法：按两种语言里**更宽**的那份给按钮定宽。宽度只跟文案与字体有关，
+        // 与当前语言无关，所以切换时不动分毫。多出来的空白由按钮内的居中文字吸收。
+        // ==================================================================
+
+        private void LockFooterWidths()
+        {
+            LockButtonWidth(BtnAbout, new[] { "L.AboutBtn" });
+            LockButtonWidth(BtnDefaults, new[] { "L.ResetDefaults" });
+            LockButtonWidth(BtnDone, new[] { "L.Done" });
+            // BtnLang 的「中 / Eng」是两个字面量，两种语言下内容一样，宽度天然稳定
+        }
+
+        private void LockButtonWidth(System.Windows.Controls.Button btn, string[] keys)
+        {
+            if (btn == null) return;
+            double widest = 0;
+            foreach (var k in keys)
+            {
+                widest = Math.Max(widest, TextWidest(L10n.TIn(L10n.Zh, k), btn));
+                widest = Math.Max(widest, TextWidest(L10n.TIn(L10n.En, k), btn));
+            }
+            var pad = btn.Padding;
+            if (double.IsNaN(pad.Right)) pad.Right = 0;
+            if (double.IsNaN(pad.Left)) pad.Left = 0;
+            // +2 = 左右各 1px 边框；+1 是排版取整的余量，少了会在某些 DPI 下省略号
+            double need = Math.Ceiling(widest) + pad.Left + pad.Right + 3;
+            if (need > btn.MinWidth) btn.MinWidth = need;
+        }
+
+        /// <summary>
+        /// 「浮窗位置 / Position」和「浮窗快捷键 / Toggle hotkey」同处一列（Auto），
+        /// 标签一变宽，右边整组的按钮与热键框就一起右移。给两个标签下同一个下限值，
+        /// 列宽就只由最大的那个决定，与当前语言无关。
+        /// </summary>
+        private void LockLabelColumn()
+        {
+            if (TxtPosLabel == null || TxtHotkeyLabel == null) return;
+            double widest = 0;
+            foreach (var k in new[] { "L.PosLabel", "L.HotkeyLabel" })
+            {
+                widest = Math.Max(widest, TextWidest(L10n.TIn(L10n.Zh, k), TxtPosLabel));
+                widest = Math.Max(widest, TextWidest(L10n.TIn(L10n.En, k), TxtPosLabel));
+            }
+            double need = Math.Ceiling(widest) + 2;
+            TxtPosLabel.MinWidth = need;
+            TxtHotkeyLabel.MinWidth = need;
+        }
+
+        /// <summary>
+        /// 用与控件相同的字体/字号量一段文字的渲染宽度。
+        /// pixelsPerDip 传 1.0：这里只用来**取两语言的最大值**，
+        /// 两种语言在同一 DPI 下的相对关系不变，不影响「谁更宽」的判断。
+        /// </summary>
+        private static double TextWidest(string text, System.Windows.FrameworkElement fe)
+        {
+            if (string.IsNullOrEmpty(text) || fe == null) return 0;
+
+            FontFamily fam;
+            double size;
+            FontWeight weight;
+            FontStyle style;
+            var tb = fe as System.Windows.Controls.TextBlock;
+            var ctl = fe as System.Windows.Controls.Control;
+            if (tb != null)
+            {
+                fam = tb.FontFamily; size = tb.FontSize; weight = tb.FontWeight; style = tb.FontStyle;
+            }
+            else if (ctl != null)
+            {
+                fam = ctl.FontFamily; size = ctl.FontSize; weight = ctl.FontWeight; style = ctl.FontStyle;
+            }
+            else
+            {
+                fam = new FontFamily("Microsoft YaHei"); size = 12;
+                weight = FontWeights.Normal; style = FontStyles.Normal;
+            }
+            if (fam == null) fam = new FontFamily("Microsoft YaHei");
+            if (double.IsNaN(size) || size <= 0) size = 12;
+
+            var tf = new Typeface(fam, style, weight, FontStretches.Normal);
+            var ft = new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, tf, size, Brushes.Black, 1.0);
+            return ft.WidthIncludingTrailingWhitespace;
+        }
+
+        /// <summary>
+        /// 切换界面语言。XAML 里是 {DynamicResource}，换完字典自己就变；
+        /// 这里要补的是**代码赋过值**的那几处 —— 它们是普通字符串，不会自动跟。
+        /// </summary>
+        private void OnLangClick(object sender, RoutedEventArgs e)
+        {
+            string next = L10n.IsEnglish ? L10n.Zh : L10n.En;
+            L10n.Apply(next);
+
+            // 记进当前这份配置，再走同一条 SettingsChanged 链路交给 App 落盘 +
+            // 重建托盘菜单。不在这里自己 Save：那样 App 手里的 _settings 还是旧语言，
+            // 下次随便改个开关保存时会把语言写回去。
+            _s.Language = next;
+
+            RefreshLangUi();
+            RefreshDynamicTexts();
+
+            var h = SettingsChanged;
+            if (h != null) h(this, _s.Clone());
+        }
+
+        /// <summary>
+        /// 重设由代码写入的文案。覆盖三处：热键框（"未设置"/"按下组合键…"）、
+        /// 采集状态行与采集目标、温度感叹号的 tooltip。
+        /// 状态行交给 UpdateFrameStatus 走一遍，是为了让状态原因也一起换语言 ——
+        /// 只换标签不换原因是半吊子翻译，用户还是看不懂哪句是哪句。
+        /// </summary>
+        private void RefreshDynamicTexts()
+        {
+            ShowHotkey(_s.Hotkey, false, null);
+
+            if (_shotMode)
+            {
+                TxtFrameStatus.Text = L10n.T("L.StCapturing");
+                TxtTarget.Text = "msedge.exe  (12044)";
+                return;
+            }
+
+            if (_host != null)
+            {
+                // 状态行的「原因」是采集端算好存着的，不会因为换字典自己变，
+                // 所以要让采集端按新语言重算一次，再整行重读。
+                _host.RefreshHealthText();
+                UpdateFrameStatus(_host);
+            }
+            RefreshTempUi();
         }
 
         /// <summary>
@@ -543,8 +871,8 @@ namespace PerfOverlay.Views
                 _loading = true;
                 ChkStartup.IsChecked = StartupHelper.IsEnabled;
                 _loading = false;
-                MessageBox.Show(this, "写入开机启动项失败，请检查当前用户的注册表权限。",
-                    "性能浮窗", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, L10n.T("L.ErrStartupWrite"),
+                    L10n.T("L.AppTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             Emit();
@@ -601,7 +929,7 @@ namespace PerfOverlay.Views
             HotkeyBox.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "WindowBorder");
             if (string.IsNullOrEmpty(spec))
             {
-                TxtHotkey.Text = "未设置";
+                TxtHotkey.Text = L10n.T("L.HotkeyNone");
                 TxtHotkey.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextSecondary");
             }
             else
@@ -615,7 +943,7 @@ namespace PerfOverlay.Views
         {
             if (_loading) return;
             _capturingHotkey = true;
-            TxtHotkey.Text = "按下组合键…";
+            TxtHotkey.Text = L10n.T("L.HotkeyPressing");
             TxtHotkey.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextSecondary");
             HotkeyBox.BorderBrush = Res("Accent");
             Keyboard.Focus(HotkeyBox);
@@ -641,8 +969,8 @@ namespace PerfOverlay.Views
             {
                 // 纯字母/数字会抢走全局输入，必须带修饰键
                 EndHotkeyCapture();
-                MessageBox.Show(this, "请按住 Ctrl、Alt 或 Win 再按一个键。",
-                                "浮窗显示快捷键", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, L10n.T("L.ErrNeedModifier"),
+                                L10n.T("L.HotkeyLabel"), MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
@@ -674,9 +1002,9 @@ namespace PerfOverlay.Views
                 ShowHotkey(spec, false, null);
                 Emit();
                 MessageBox.Show(this,
-                    string.IsNullOrEmpty(spec) ? "已清除浮窗显示快捷键。"
-                                               : "已设为 " + HotkeyService.Pretty(spec) + "。",
-                    "浮窗显示快捷键", MessageBoxButton.OK, MessageBoxImage.Information);
+                    string.IsNullOrEmpty(spec) ? L10n.T("L.HotkeyClear")
+                                               : L10n.F("L.HotkeySet", HotkeyService.Pretty(spec)),
+                    L10n.T("L.HotkeyLabel"), MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -690,7 +1018,7 @@ namespace PerfOverlay.Views
             _capturingHotkey = false;
             Keyboard.ClearFocus();
             ShowHotkey(_s.Hotkey, false, null);
-            MessageBox.Show(this, err, "浮窗显示快捷键",
+            MessageBox.Show(this, err, L10n.T("L.HotkeyLabel"),
                             MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
@@ -701,16 +1029,15 @@ namespace PerfOverlay.Views
             string err = PrivilegeHelper.RestartElevated("--startup --takeover");
             if (err == null)
             {
-                TxtFrameStatus.Text = "已以管理员身份重启，正在接管…";
+                TxtFrameStatus.Text = L10n.T("L.ElevateRestart");
                 var h = ExitRequested;
                 if (h != null) h(this, EventArgs.Empty);
             }
             else
             {
                 TxtFrameStatus.Text = err;
-                MessageBox.Show(this,
-                    err + "\n\n可改用在「以管理员身份运行」的命令提示符中启动本程序。",
-                    "性能浮窗", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, L10n.F("L.ElevateManual", err),
+                    L10n.T("L.AppTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 

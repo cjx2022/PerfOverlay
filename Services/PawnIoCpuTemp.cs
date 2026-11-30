@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Reflection;
 using Microsoft.Win32;
@@ -48,7 +48,7 @@ namespace PerfOverlay.Services
         private bool _moduleLoaded;
         private bool _tried;
         private bool _ok;
-        private string _why = "未探测";
+        private string _why = L10n.T("L.WhyNotProbed");
 
         public string Status { get { return _why; } }
         public bool Available { get { return _ok; } }
@@ -138,9 +138,9 @@ namespace PerfOverlay.Services
         {
             get
             {
-                if (IsIntel) return "Intel MSR（0x1A2 TjMax / 0x1B1 读数）";
-                if (IsAmd) return "AMD SMN（0x00059800）";
-                return "未知架构";
+                if (IsIntel) return L10n.T("L.WhyIntelMsr");
+                if (IsAmd) return L10n.T("L.PathAmdSmn");
+                return L10n.T("L.WhyUnknownArch");
             }
         }
 
@@ -148,8 +148,8 @@ namespace PerfOverlay.Services
         {
             get
             {
-                if (CpuName.Length == 0) return "未知处理器";
-                return string.Format("{0}（family {1:X2}h model {2:X2}h）", CpuName, CpuFamily, CpuModel);
+                if (CpuName.Length == 0) return L10n.T("L.WhyUnknownCpu");
+                return L10n.F("L.CpuSummaryFmt", CpuName, CpuFamily, CpuModel);
             }
         }
 
@@ -170,7 +170,7 @@ namespace PerfOverlay.Services
 
             if (!IsSupportedCpu)
             {
-                _why = "当前处理器架构不在支持范围内（" + CpuSummary + "），这条路不适用";
+                _why = L10n.F("L.WhyUnsupported", CpuSummary);
                 DriverState = "not_applicable";
                 return false;
             }
@@ -191,12 +191,12 @@ namespace PerfOverlay.Services
 
                 if (!DriverInstalled)
                 {
-                    _why = "未安装 PawnIO 驱动（CPU 温度需要装一次组件）";
+                    _why = L10n.T("L.WhyDriverMissing");
                     DriverState = "not_installed";
                 }
                 else
                 {
-                    _why = "PawnIO 已安装，但当前进程拿不到设备访问权（需要管理员运行）";
+                    _why = L10n.T("L.WhyNoDevice");
                     DriverState = "no_access";
                 }
 
@@ -213,7 +213,7 @@ namespace PerfOverlay.Services
                 byte[] image = ReadModuleImage();
                 if (image == null)
                 {
-                    _why = "安装包内缺少 " + ModuleName;
+                    _why = L10n.F("L.WhyNoModule", ModuleName);
                     DriverState = "module_missing";
                     return false;
                 }
@@ -236,7 +236,7 @@ namespace PerfOverlay.Services
             }
 
             _ok = true;
-            _why = "正常";
+            _why = L10n.T("L.WhyOk");
             DriverState = "ready";
             return true;
         }
@@ -246,7 +246,7 @@ namespace PerfOverlay.Services
         {
             _tried = false;
             _ok = false;
-            _why = "未探测";
+            _why = L10n.T("L.WhyNotProbed");
             _moduleLoaded = false;
             if (_io != null)
             {
@@ -284,8 +284,8 @@ namespace PerfOverlay.Services
             if (IsIntel)
             {
                 ulong target, status;
-                if (!_io.TryReadMsr(MsrTemperatureTarget, out target, out why)) return "MSR 0x1A2 读取失败：" + why;
-                if (!_io.TryReadMsr(MsrPackageThermStatus, out status, out why)) return "MSR 0x1B1 读取失败：" + why;
+                if (!_io.TryReadMsr(MsrTemperatureTarget, out target, out why)) return L10n.F("L.WhyMsrTarget", why);
+                if (!_io.TryReadMsr(MsrPackageThermStatus, out status, out why)) return L10n.F("L.WhyMsrStatus", why);
 
                 int tjMax = (int)((target >> 16) & 0xFF);
                 int off = (int)((status >> 16) & 0x7F);
@@ -297,7 +297,7 @@ namespace PerfOverlay.Services
             }
 
             uint raw;
-            if (!_io.TryReadSmn(ThmTconCurTmp, out raw, out why)) return "SMN 0x00059800 读取失败：" + why;
+            if (!_io.TryReadSmn(ThmTconCurTmp, out raw, out why)) return L10n.F("L.WhySmn", why);
 
             bool rangeSel = (raw & RangeSelMask) != 0;
             int tjSel = (int)((raw & TjSelMask) >> 16);
@@ -305,11 +305,9 @@ namespace PerfOverlay.Services
             double t = (raw >> 21) * 0.125;
             double final = offset49 ? t - 49.0 : t;
 
-            return string.Format(
-                "SMN 0x00059800=0x{0:X8}  bits[31:21]={1}  RANGE_SEL[19]={2}  TJ_SEL[17:16]={3}  "
-                + "偏移49={4}  → {5:0.00} ℃",
+            return L10n.F("L.DetailSmn",
                 raw, raw >> 21, rangeSel ? 1 : 0, tjSel,
-                offset49 ? "是" : "否", final);
+                offset49 ? L10n.T("L.Yes") : L10n.T("L.No"), final);
         }
 
         /// <summary>
@@ -335,7 +333,7 @@ namespace PerfOverlay.Services
             if (t < 5.0 || t > 125.0)
             {
                 celsius = 0;
-                why = string.Format("读数不合理（raw=0x{0:X8} → {1:0.0}℃），已丢弃", raw, t);
+                why = L10n.F("L.WhyRawOdd", raw, t);
                 return false;
             }
 
@@ -363,13 +361,13 @@ namespace PerfOverlay.Services
             // 不通过 0x1A2 报目标温度（很老的平台就是这种表现），换算不出温度。
             if (tjMax < 60 || tjMax > 120)
             {
-                why = string.Format("处理器没有通过 MSR 0x1A2 报告 TjMax（读到 {0}），无法换算温度", tjMax);
+                why = L10n.F("L.WhyNoTjMax", tjMax);
                 return false;
             }
 
             if ((status & 0x80000000UL) == 0)
             {
-                why = "MSR 0x1B1 的温度读数无效（有效位为 0），可能是虚拟机或传感器被禁用";
+                why = L10n.T("L.WhyBadStatus");
                 return false;
             }
 
@@ -379,7 +377,7 @@ namespace PerfOverlay.Services
             if (t < 5.0 || t > 125.0)
             {
                 celsius = 0;
-                why = string.Format("读数不合理（TjMax {0} - 偏移 {1} → {2:0.0}℃），已丢弃",
+                why = L10n.F("L.WhyTjOdd",
                     tjMax, offset, t);
                 return false;
             }

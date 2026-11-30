@@ -34,3 +34,8 @@ _archive/
 _backup/
 capture-real.bat
 capture-live2.bat
+
+# MSIX 打包：中间目录与包产物不入库；清单/图标生成脚本/说明文档入库
+_msix/stage/
+_msix/verify*/
+_msix/out/

@@ -21,12 +21,12 @@
     <Window.ContextMenu>
         <!-- 不再用系统默认灰底菜单，走 Themes/Styles.xaml 里的白蓝皮肤 -->
         <ContextMenu x:Name="CtxMenu" Style="{StaticResource FloatingMenu}">
-            <MenuItem Header="控制面板" Style="{StaticResource FloatingMenuItem}"
+            <MenuItem Header="{DynamicResource L.CtxSettings}" Style="{StaticResource FloatingMenuItem}"
                       Click="OnMenuSettings" />
-            <MenuItem Header="隐藏浮窗" Style="{StaticResource FloatingMenuItem}"
+            <MenuItem Header="{DynamicResource L.CtxHide}" Style="{StaticResource FloatingMenuItem}"
                       Click="OnMenuHide" />
             <Separator Style="{StaticResource FloatingMenuSeparator}" />
-            <MenuItem Header="退出" Style="{StaticResource FloatingMenuItem}"
+            <MenuItem Header="{DynamicResource L.CtxExit}" Style="{StaticResource FloatingMenuItem}"
                       Click="OnMenuExit" />
         </ContextMenu>
     </Window.ContextMenu>

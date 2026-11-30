@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Runtime.InteropServices;
 
 namespace PerfOverlay.Services
@@ -30,7 +30,7 @@ namespace PerfOverlay.Services
         private bool _tried;
         private bool _ok;
         private long _luid;
-        private string _why = "未初始化";
+        private string _why = L10n.T("L.WhyNotInit");
 
         public string Status { get { return _why; } }
         public bool Available { get { return _ok; } }
@@ -66,7 +66,7 @@ namespace PerfOverlay.Services
             if (TryQuery(out t, out why))
             {
                 _ok = true;
-                _why = "正常";
+                _why = L10n.T("L.WhyOk");
                 return true;
             }
 
@@ -87,7 +87,7 @@ namespace PerfOverlay.Services
                 return false;
             }
             _ok = true;
-            _why = "正常";
+            _why = L10n.T("L.WhyOk");
             return true;
         }
 
@@ -103,7 +103,7 @@ namespace PerfOverlay.Services
             int rc = D3DKMTOpenAdapterFromLuid(ref open);
             if (rc != 0)
             {
-                why = string.Format("WDDM 适配器打开失败（0x{0:X8}）", rc);
+                why = L10n.F("L.WhyWddmOpen", rc);
                 return false;
             }
 
@@ -123,7 +123,7 @@ namespace PerfOverlay.Services
                 int rc2 = D3DKMTQueryAdapterInfo(ref q);
                 if (rc2 != 0)
                 {
-                    why = string.Format("WDDM 温度查询失败（0x{0:X8}）", rc2);
+                    why = L10n.F("L.WhyWddmQuery", rc2);
                     return false;
                 }
 
@@ -131,20 +131,20 @@ namespace PerfOverlay.Services
                 if (raw <= 0)
                 {
                     // 虚拟机、部分核显、远程桌面下没有温度传感器，驱动会填 0
-                    why = "该显卡没有通过 WDDM 暴露温度传感器";
+                    why = L10n.T("L.WhyNoWddmSensor");
                     return false;
                 }
 
                 celsius = raw / 10.0;
                 // 只报温度：这个结构里还有风扇/功耗字段，但多数驱动不填（本机读到 674 RPM
                 // 与 0.2 W 这种明显无效值），写进 tooltip 只会误导，所以不要。
-                Detail = string.Format("WDDM 传感器：{0:0.0} ℃", celsius);
+                Detail = L10n.F("L.DetailWddm", celsius);
                 why = "";
                 return true;
             }
             catch (Exception ex)
             {
-                why = "WDDM 温度读取异常：" + ex.Message;
+                why = L10n.F("L.WhyWddmFail", ex.Message);
                 return false;
             }
             finally

@@ -50,6 +50,22 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
+        /// 诊断用：右键菜单三项的文案。
+        /// ContextMenu 是**独立弹出层**，资源查找链和主窗口不一样 ——
+        /// 主面板的文案全对，不代表它也能解析到语言字典，必须单独量。
+        /// </summary>
+        public string[] MenuTexts()
+        {
+            var list = new System.Collections.Generic.List<string>();
+            foreach (object it in CtxMenu.Items)
+            {
+                var mi = it as System.Windows.Controls.MenuItem;
+                if (mi != null) list.Add(mi.Header as string ?? "(非字符串)");
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>
         /// 诊断用：右键菜单本体（主题体检要遍历它的文字颜色与底色）。
         /// 正常运行时不会碰。
         /// </summary>
@@ -396,14 +412,14 @@ namespace PerfOverlay.Views
 
             if (_settings.ShowCpu)
                 Set("cpu", s.CpuOk ? FormatPercent(s.CpuPercent) : null,
-                    s.CpuOk ? null : "CPU 读取失败");
+                    s.CpuOk ? null : L10n.T("L.TipCpuFail"));
 
             if (_settings.ShowMemory)
             {
                 bool ok = s.MemoryTotal > 0;
                 string tip = ok
-                    ? string.Format("{0:0.0} GB / {1:0.0} GB", s.MemoryUsed / 1073741824.0, s.MemoryTotal / 1073741824.0)
-                    : "内存读取失败";
+                    ? L10n.F("L.TipUsedTotal", s.MemoryUsed / 1073741824.0, s.MemoryTotal / 1073741824.0)
+                    : L10n.T("L.TipMemFail");
                 Set("mem", ok ? FormatPercent(s.MemoryPercent) : null, tip);
             }
 
@@ -411,14 +427,14 @@ namespace PerfOverlay.Views
             {
                 if (s.FpsOk)
                     Set("fps", ((int)Math.Round(s.Fps)).ToString(),
-                        s.TargetProcess.Length > 0 ? ("前台：" + s.TargetProcess) : null);
+                        s.TargetProcess.Length > 0 ? L10n.F("L.TipForeground", s.TargetProcess) : null);
                 else
                     Set("fps", null, s.FpsMessage);
             }
 
             if (_settings.ShowLowFps)
                 Set("low", s.FpsOk ? ((int)Math.Round(s.LowFps)).ToString() : null,
-                    s.FpsOk ? "最近 10 秒最差 1% 帧" : s.FpsMessage);
+                    s.FpsOk ? L10n.T("L.TipLowFps") : s.FpsMessage);
 
             if (_settings.ShowFrameTime)
             {
@@ -432,10 +448,10 @@ namespace PerfOverlay.Views
             {
                 if (s.VramOk)
                     Set("vram", FormatPercent(s.VramPercent),
-                        string.Format("已用 {0:0.0} GB / 共 {1:0.0} GB",
+                        L10n.F("L.TipUsedTotal",
                             s.VramUsed / 1073741824.0, s.VramBudget / 1073741824.0));
                 else
-                    Set("vram", null, "显存不可用");
+                    Set("vram", null, L10n.T("L.TipVramNA"));
             }
 
             if (_settings.ShowClock)
@@ -444,14 +460,14 @@ namespace PerfOverlay.Views
             if (_settings.ShowGpu)
                 Set("gpu", s.GpuOk ? FormatPercent(s.GpuPercent) : null,
                     s.GpuOk ? s.GpuDetail
-                            : (string.IsNullOrEmpty(s.GpuDetail) ? "GPU 利用率不可用" : s.GpuDetail));
+                            : (string.IsNullOrEmpty(s.GpuDetail) ? L10n.T("L.TipGpuNA") : s.GpuDetail));
 
             if (_settings.ShowCpuTemp)
             {
                 // CT = CPU 温度；读不到就把原因挂在 tooltip 上，别只留一个哑的 N/A
                 Set("ct", s.TempCpuOk ? FormatTemp(s.TempCpuC) : null,
                     s.TempCpuOk ? s.TempCpuDetail
-                                : (string.IsNullOrEmpty(s.TempCpuDetail) ? "CPU 温度不可用" : s.TempCpuDetail),
+                                : (string.IsNullOrEmpty(s.TempCpuDetail) ? L10n.T("L.TipCpuTempNA") : s.TempCpuDetail),
                     "--");
             }
 
@@ -459,7 +475,7 @@ namespace PerfOverlay.Views
             {
                 Set("gt", s.TempGpuOk ? FormatTemp(s.TempGpuC) : null,
                     s.TempGpuOk ? s.TempGpuDetail
-                                : (string.IsNullOrEmpty(s.TempGpuDetail) ? "GPU 温度不可用" : s.TempGpuDetail),
+                                : (string.IsNullOrEmpty(s.TempGpuDetail) ? L10n.T("L.TipGpuTempNA") : s.TempGpuDetail),
                     "--");
             }
         }

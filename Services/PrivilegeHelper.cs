@@ -65,9 +65,9 @@ namespace PerfOverlay.Services
 
         public static string DescribeCapability()
         {
-            if (IsElevated) return "管理员权限：可采集帧数";
-            if (IsInPerformanceLogUsers) return "性能日志用户组：可采集帧数";
-            return "缺少 ETW 权限：帧数不可用";
+            if (IsElevated) return L10n.T("L.PrivAdmin");
+            if (IsInPerformanceLogUsers) return L10n.T("L.PrivPerfLog");
+            return L10n.T("L.PrivNone");
         }
 
         /// <summary>
@@ -95,12 +95,14 @@ namespace PerfOverlay.Services
             catch (System.ComponentModel.Win32Exception wex)
             {
                 // 1223 = ERROR_CANCELLED，用户在 UAC 对话框里点了「否」
-                if (wex.NativeErrorCode == 1223) return "已取消（UAC 未授权）";
-                return "启动失败：" + wex.Message + "（错误码 " + wex.NativeErrorCode + "）";
+                if (wex.NativeErrorCode == 1223) return L10n.T("L.PrivCancelled");
+                // "{0}（错误码 {1}）" —— 先拼出「启动失败：xxx」，再套错误码
+                return L10n.F("L.PrivCodeSuffix",
+                              L10n.F("L.PrivFail", wex.Message), wex.NativeErrorCode);
             }
             catch (Exception ex)
             {
-                return "启动失败：" + ex.Message;
+                return L10n.F("L.PrivFail", ex.Message);
             }
         }
     }

@@ -266,6 +266,17 @@ namespace PerfOverlay.Services
                 ? "OK（Light " + ThemeManager.KeyCount(ThemeManager.Light)
                   + " 项 = Dark " + ThemeManager.KeyCount(ThemeManager.Dark) + " 项）"
                 : "FAIL：" + ThemeManager.KeyDiff()));
+
+            // 语言字典同理：两份键必须一一对应，少一个键切过去那一处就显示成 key 名。
+            // 这里只校验数据；「界面上有没有真的显示成 key」由 --measure-settings 遍历文本断言。
+            string langDiff = L10n.KeyDiff();
+            w("语言字典键对齐: " + (langDiff.Length == 0
+                ? "OK（zh " + L10n.KeyCount(L10n.Zh) + " 项 = en " + L10n.KeyCount(L10n.En) + " 项）"
+                : "FAIL：" + langDiff));
+            w("界面语言: 设置=" + (cfg.Language ?? "(未设置)")
+              + "  系统=" + L10n.DetectSystem()
+              + "  配置解析=" + L10n.Resolve(cfg.Language)
+              + "  本次进程=" + L10n.Current);
             w("迁移结论: " + (cfg.SchemaVersion >= 1
                 ? (cfg.ShowCpuTemp || cfg.ShowGpuTemp
                     ? "OK：旧配置里开着的温度已带到 CT/GT 两项"

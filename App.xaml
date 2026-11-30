@@ -11,6 +11,10 @@
                      这里默认合并浅色，深色在启动时由 ThemeManager.Apply 换掉。 -->
                 <ResourceDictionary Source="Themes/Light.xaml" />
                 <ResourceDictionary Source="Themes/Styles.xaml" />
+                <!-- 界面语言字典：L10n 靠「替换这一项」切语言（与换主题同一套机制）。
+                     这里默认挂中文打底，启动时 L10n.Apply 会按配置/系统语言换成对应那份；
+                     两份字典的键完全一致，所以任何时刻切过去都不会出现键缺失。 -->
+                <ResourceDictionary Source="Themes/Lang.zh.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

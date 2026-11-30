@@ -1,7 +1,7 @@
-<Window x:Class="PerfOverlay.Views.SettingsWindow"
+﻿<Window x:Class="PerfOverlay.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="性能浮窗设置"
+        Title="{DynamicResource L.SettingsTitle}"
         Width="762"
         SizeToContent="Height"
         WindowStyle="None"
@@ -111,7 +111,7 @@
                            VerticalAlignment="Center" Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="HighQuality"
                            IsHitTestVisible="False" />
-                    <TextBlock x:Name="TxtTitle" Text="性能浮窗" FontSize="13.5" FontWeight="SemiBold"
+                    <TextBlock x:Name="TxtTitle" Text="{DynamicResource L.AppTitle}" FontSize="13.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" />
                     <!-- 版本号由代码填（UpdateChecker.CurrentVersion），避免 XAML 里写死一份 -->
                     <TextBlock x:Name="TxtProduct" Text="PerfOverlay" FontSize="11"
@@ -119,14 +119,14 @@
                                Margin="8,1,0,0" VerticalAlignment="Center" />
                 </StackPanel>
 
-                <TextBlock Text="显示控制面板" FontSize="12.5"
+                <TextBlock Text="{DynamicResource L.ShowingConsole}" FontSize="12.5"
                            Foreground="{DynamicResource TextSecondary}"
                            HorizontalAlignment="Center" VerticalAlignment="Center"
                            IsHitTestVisible="False" />
 
                 <Button x:Name="BtnClose" Width="28" Height="28" HorizontalAlignment="Right"
                         Margin="0,0,12,0" Background="Transparent" BorderThickness="0"
-                        Cursor="Hand" Click="OnCloseClick" ToolTip="关闭（继续后台运行）">
+                        Cursor="Hand" Click="OnCloseClick" ToolTip="{DynamicResource L.CloseHide}">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7">
@@ -177,7 +177,7 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock x:Name="TxtTitleDisplay" Grid.Row="0" Text="显示项目"
+                        <TextBlock x:Name="TxtTitleDisplay" Grid.Row="0" Text="{DynamicResource L.SecDisplay}"
                                    Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
 
                         <Grid Grid.Row="1" VerticalAlignment="Center">
@@ -196,18 +196,18 @@
 
                             <!-- 第一列：性能三项 + 帧率（四个老项目，位置不动） -->
                             <CheckBox x:Name="ChkCpu" Grid.Row="0" Grid.Column="0"
-                                      Style="{StaticResource Switch}" Content="CPU 使用率"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.CpuUsage}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <CheckBox x:Name="ChkMem" Grid.Row="1" Grid.Column="0"
-                                      Style="{StaticResource Switch}" Content="内存使用率"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.MemUsage}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <CheckBox x:Name="ChkFps" Grid.Row="2" Grid.Column="0"
-                                      Style="{StaticResource Switch}" Content="帧数"
-                                      ToolTip="前台程序的帧数（游戏 / 播放器）"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.Fps}"
+                                      ToolTip="{DynamicResource L.FpsTip}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <CheckBox x:Name="ChkLow" Grid.Row="3" Grid.Column="0"
                                       Style="{StaticResource Switch}" Content="1% Low"
-                                      ToolTip="最近 10 秒最差 1% 帧的平均帧率"
+                                      ToolTip="{DynamicResource L.LowTip}"
                                       Margin="0,0,0,10"
                                       Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
 
@@ -218,8 +218,8 @@
                                  小圈里放「什么是帧时」+ 体感阈值。 -->
                             <StackPanel Grid.Row="4" Grid.Column="0" Orientation="Horizontal">
                                 <CheckBox x:Name="ChkFrameTime"
-                                          Style="{StaticResource Switch}" Content="FT 帧时"
-                                          ToolTip="相邻两次 Present 的间隔（毫秒），取 1 秒窗口的中位数"
+                                          Style="{StaticResource Switch}" Content="{DynamicResource L.FrameTime}"
+                                          ToolTip="{DynamicResource L.FrameTimeTip}"
                                           Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                                 <Border Style="{StaticResource InfoTip}">
                                     <TextBlock Text="i" FontSize="9" FontWeight="Bold"
@@ -228,16 +228,16 @@
                                     <Border.ToolTip>
                                         <ToolTip MaxWidth="340">
                                             <StackPanel>
-                                                <TextBlock Text="什么是帧时" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                <TextBlock Text="{DynamicResource L.FrameTimeWhat}" FontWeight="SemiBold" Margin="0,0,0,4" />
                                                 <TextBlock TextWrapping="Wrap"
-                                                           Text="相邻两次画面提交（Present）之间隔了多少毫秒，取最近 1 秒的中位数。它等于帧率的倒数：16.7 ms ≈ 60 FPS，6.9 ms ≈ 144 FPS。" />
+                                                           Text="{DynamicResource L.FrameTimeP1}" />
                                                 <TextBlock TextWrapping="Wrap" Margin="0,6,0,0"
-                                                           Text="帧时越稳越顺；平均值看不出卡顿，尖峰才是卡顿。悬停可看最慢 5% 帧的数值。" />
-                                                <TextBlock Text="体感参考（中位帧时）" FontWeight="SemiBold" Margin="0,10,0,4" />
+                                                           Text="{DynamicResource L.FrameTimeP2}" />
+                                                <TextBlock Text="{DynamicResource L.FrameTimeRef}" FontWeight="SemiBold" Margin="0,10,0,4" />
                                                 <TextBlock TextWrapping="Wrap"
-                                                           Text="· ≤ 6.9 ms　很顺（≥144 FPS）&#10;· 6.9–11.1 ms　顺（90–144 FPS）&#10;· 11.1–16.7 ms　够用（60–90 FPS）&#10;· 16.7–33.3 ms　能感到节奏（30–60 FPS）&#10;· 33.3–50 ms　明显卡（20–30 FPS）&#10;· &gt; 50 ms　不可玩（&lt;20 FPS）" />
+                                                           Text="{DynamicResource L.FrameTimeList}" />
                                                 <TextBlock TextWrapping="Wrap" Margin="0,8,0,0" Opacity="0.75"
-                                                           Text="帧时只说画面提交的节拍，不含渲染排队、合成与出屏，所以它比真实延迟小；不能当成输入延迟来比。" />
+                                                           Text="{DynamicResource L.FrameTimeP3}" />
                                             </StackPanel>
                                         </ToolTip>
                                     </Border.ToolTip>
@@ -246,31 +246,31 @@
 
                             <!-- 第二列：显存 / 时间 / GPU / CT / GT（默认关闭的都在这一列） -->
                             <CheckBox x:Name="ChkVram" Grid.Row="0" Grid.Column="2"
-                                      Style="{StaticResource Switch}" Content="显存"
-                                      ToolTip="显存利用率"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.Vram}"
+                                      ToolTip="{DynamicResource L.VramTip}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <CheckBox x:Name="ChkClock" Grid.Row="1" Grid.Column="2"
-                                      Style="{StaticResource Switch}" Content="时间"
-                                      ToolTip="时:分，固定显示在最右，前面用一条竖线与指标隔开"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.Clock}"
+                                      ToolTip="{DynamicResource L.ClockTip}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <CheckBox x:Name="ChkGpu" Grid.Row="2" Grid.Column="2"
-                                      Style="{StaticResource Switch}" Content="GPU 使用率"
-                                      ToolTip="整卡利用率（WDDM 引擎计数器，与任务管理器同源，NVIDIA / AMD / Intel 通用）"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.GpuUsage}"
+                                      ToolTip="{DynamicResource L.GpuUsageTip}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <StackPanel Grid.Row="3" Grid.Column="2" Orientation="Horizontal">
                                 <CheckBox x:Name="ChkCpuTemp"
-                                          Style="{StaticResource Switch}" Content="CPU 温度 (CT)"
-                                          ToolTip="先读 ACPI 热区（免驱动）；读不到时，AMD（Zen1~Zen5）与 Intel Core 都可以装一次 PawnIO 驱动直读温度"
+                                          Style="{StaticResource Switch}" Content="{DynamicResource L.CpuTemp}"
+                                          ToolTip="{DynamicResource L.CpuTempTip}"
                                           Margin="0,0,0,10"
                                           Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                                 <Button x:Name="BtnTempWarn" Style="{StaticResource TempWarn}"
                                         Visibility="Collapsed" Click="OnTempWarnClick"
                                         Margin="3,0,0,10"
-                                        ToolTip="CPU 温度取不到，点这里看原因" />
+                                        ToolTip="{DynamicResource L.CpuTempWarnTip}" />
                             </StackPanel>
                             <CheckBox x:Name="ChkGpuTemp" Grid.Row="4" Grid.Column="2"
-                                      Style="{StaticResource Switch}" Content="GPU 温度 (GT)"
-                                      ToolTip="走 WDDM 适配器性能数据，免驱动、免管理员，NVIDIA / AMD 通用"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.GpuTemp}"
+                                      ToolTip="{DynamicResource L.GpuTempTip}"
                                       Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                         </Grid>
                     </Grid>
@@ -279,16 +279,16 @@
                 <!-- ===== 右上：外观 ===== -->
                 <Border x:Name="CardAppearance" Grid.Row="0" Grid.Column="2" Style="{StaticResource Card}" Padding="15,13">
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtTitleAppearance" Text="外观" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
+                        <TextBlock x:Name="TxtTitleAppearance" Text="{DynamicResource L.SecAppearance}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
 
                         <!-- 主题：深色 / 浅色 / 跟随系统。切换即时生效，不需要重启，
                              面板本身、右键菜单与托盘菜单会一起变色（主题字典整份替换）。 -->
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="62" />
+                                <ColumnDefinition Width="76" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="主题" VerticalAlignment="Center"
+                            <TextBlock Text="{DynamicResource L.Theme}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextPrimary}" FontSize="13" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
                                 <!-- 三个选项各带一枚缩略图：缩略图里画的是「那个主题长什么样」，
@@ -299,7 +299,7 @@
                                     <StackPanel Orientation="Horizontal">
                                         <Border Width="17" Height="12" CornerRadius="3" Background="#FFFFFFFF"
                                                 BorderBrush="#FFA9BBD2" BorderThickness="1" />
-                                        <TextBlock Text="浅色" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource L.ThemeLight}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </RadioButton>
                                 <RadioButton x:Name="SegThemeDark" Style="{StaticResource SegButton}" Padding="9,6"
@@ -307,7 +307,7 @@
                                     <StackPanel Orientation="Horizontal">
                                         <Border Width="17" Height="12" CornerRadius="3" Background="#FF10161F"
                                                 BorderBrush="#FF6E819A" BorderThickness="1" />
-                                        <TextBlock Text="深色" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource L.ThemeDark}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </RadioButton>
                                 <RadioButton x:Name="SegThemeAuto" Style="{StaticResource SegButton}" Padding="9,6"
@@ -325,7 +325,7 @@
                                                 </LinearGradientBrush>
                                             </Border.Background>
                                         </Border>
-                                        <TextBlock Text="跟随系统" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="{DynamicResource L.ThemeAuto}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </RadioButton>
                             </StackPanel>
@@ -333,27 +333,27 @@
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="62" />
+                                <ColumnDefinition Width="76" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="字号" VerticalAlignment="Center"
+                            <TextBlock Text="{DynamicResource L.FontSize}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextPrimary}" FontSize="13" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <RadioButton x:Name="SegS" Style="{StaticResource SegButton}" Content="小"
+                                <RadioButton x:Name="SegS" Style="{StaticResource SegButton}" Content="{DynamicResource L.SizeSmall}"
                                              Padding="12,5" GroupName="size" Checked="OnSizeChanged" />
-                                <RadioButton x:Name="SegM" Style="{StaticResource SegButton}" Content="中"
+                                <RadioButton x:Name="SegM" Style="{StaticResource SegButton}" Content="{DynamicResource L.SizeMedium}"
                                              Padding="12,5" GroupName="size" Checked="OnSizeChanged" />
-                                <RadioButton x:Name="SegL" Style="{StaticResource SegButton}" Content="大"
+                                <RadioButton x:Name="SegL" Style="{StaticResource SegButton}" Content="{DynamicResource L.SizeLarge}"
                                              Padding="12,5" GroupName="size" Checked="OnSizeChanged" />
                             </StackPanel>
                         </Grid>
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="62" />
+                                <ColumnDefinition Width="76" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="刷新间隔" VerticalAlignment="Center"
+                            <TextBlock Text="{DynamicResource L.RefreshInterval}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextPrimary}" FontSize="13" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
                                 <RadioButton x:Name="SegR250" Style="{StaticResource SegButton}" Content="0.25s"
@@ -369,11 +369,11 @@
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="62" />
+                                <ColumnDefinition Width="76" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="不透明度" VerticalAlignment="Center"
+                            <TextBlock Text="{DynamicResource L.Opacity}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextPrimary}" FontSize="13" />
                             <Slider x:Name="SldOpacity" Grid.Column="1" Style="{StaticResource FlatSlider}"
                                     Minimum="0.3" Maximum="1" SmallChange="0.05" LargeChange="0.1"
@@ -386,36 +386,37 @@
 
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="62" />
+                                <ColumnDefinition Width="76" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="文字颜色" VerticalAlignment="Center"
+                            <TextBlock x:Name="TxtTextColor" Text="{DynamicResource L.TextColor}" VerticalAlignment="Center"
+                                       HorizontalAlignment="Left"
                                        Foreground="{DynamicResource TextPrimary}" FontSize="13" />
                             <StackPanel x:Name="ColorRow" Grid.Column="1" Orientation="Horizontal"
                                         VerticalAlignment="Center">
                                 <RadioButton x:Name="Sw0" Style="{StaticResource Swatch}" Tag="#FFFFFF"
-                                             Background="#FFFFFF" ToolTip="白" GroupName="color"
+                                             Background="#FFFFFF" ToolTip="{DynamicResource L.ColorWhite}" GroupName="color"
                                              Checked="OnColorChanged" />
                                 <RadioButton x:Name="Sw1" Style="{StaticResource Swatch}" Tag="#FFD84D"
-                                             Background="#FFD84D" ToolTip="黄" GroupName="color"
+                                             Background="#FFD84D" ToolTip="{DynamicResource L.ColorYellow}" GroupName="color"
                                              Checked="OnColorChanged" />
                                 <RadioButton x:Name="Sw2" Style="{StaticResource Swatch}" Tag="#5CE1E6"
-                                             Background="#5CE1E6" ToolTip="青" GroupName="color"
+                                             Background="#5CE1E6" ToolTip="{DynamicResource L.ColorCyan}" GroupName="color"
                                              Checked="OnColorChanged" />
                                 <RadioButton x:Name="Sw3" Style="{StaticResource Swatch}" Tag="#7DFF9E"
-                                             Background="#7DFF9E" ToolTip="绿" GroupName="color"
+                                             Background="#7DFF9E" ToolTip="{DynamicResource L.ColorGreen}" GroupName="color"
                                              Checked="OnColorChanged" />
                                 <RadioButton x:Name="Sw4" Style="{StaticResource Swatch}" Tag="#FF9F45"
-                                             Background="#FF9F45" ToolTip="橙" GroupName="color"
+                                             Background="#FF9F45" ToolTip="{DynamicResource L.ColorOrange}" GroupName="color"
                                              Checked="OnColorChanged" />
                                 <RadioButton x:Name="Sw5" Style="{StaticResource Swatch}" Tag="#101418"
-                                             Background="#101418" ToolTip="近黑" GroupName="color"
+                                             Background="#101418" ToolTip="{DynamicResource L.ColorNearBlack}" GroupName="color"
                                              Checked="OnColorChanged" Margin="0" />
                             </StackPanel>
                         </Grid>
 
                         <CheckBox x:Name="ChkOutline" Style="{StaticResource Switch}"
-                                  Content="文字描边（关掉只剩纯色文字）"
+                                  Content="{DynamicResource L.Outline}"
                                   Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                     </StackPanel>
                 </Border>
@@ -423,7 +424,7 @@
                 <!-- ===== 左下：行为 ===== -->
                 <Border x:Name="CardBehavior" Grid.Row="2" Grid.Column="0" Style="{StaticResource Card}" Padding="15,13">
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtTitleBehavior" Text="行为" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
+                        <TextBlock x:Name="TxtTitleBehavior" Text="{DynamicResource L.SecBehavior}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
 
                         <!-- 四项两列（两行）：括号里的限定说明移到 tooltip，正文只留动作名。
                              竖排四行是这张卡偏高的唯一原因，压成两行后整张卡矮一截，
@@ -440,19 +441,24 @@
                             </Grid.RowDefinitions>
 
                             <CheckBox x:Name="ChkLock" Grid.Row="0" Grid.Column="0"
-                                      Style="{StaticResource Switch}" Content="锁定位置"
-                                      ToolTip="勾选后浮窗固定，不能拖动"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.LockPos}"
+                                      ToolTip="{DynamicResource L.LockPosTip}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <CheckBox x:Name="ChkThrough" Grid.Row="0" Grid.Column="2"
-                                      Style="{StaticResource Switch}" Content="鼠标穿透"
-                                      ToolTip="勾选后鼠标点不到浮窗，操作直接落到下面的窗口"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.ClickThrough}"
+                                      ToolTip="{DynamicResource L.ClickThroughTip}"
                                       Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                             <CheckBox x:Name="ChkStartup" Grid.Row="1" Grid.Column="0"
-                                      Style="{StaticResource Switch}" Content="开机自动启动"
-                                      ToolTip="当前用户，登录后自动启动"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.Startup}"
+                                      ToolTip="{DynamicResource L.StartupTip}"
                                       Margin="0,0,0,10" Checked="OnStartupChanged" Unchecked="OnStartupChanged" />
+                            <!-- 行距靠控件的 bottom Margin 撑开，那就必须**同一行两列都写**：
+                                 只给左边写，左边 CheckBox 的高度就比右边矮 10 DIP，
+                                 开关在各自控件内垂直居中 → 两个轨道中心差半个 Margin（实测 4.8 DIP），
+                                 看起来就是「左右两列开关一高一低」。 -->
                             <CheckBox x:Name="ChkTray" Grid.Row="1" Grid.Column="2"
-                                      Style="{StaticResource Switch}" Content="显示托盘图标"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.TrayIcon}"
+                                      Margin="0,0,0,10"
                                       Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                         </Grid>
 
@@ -468,45 +474,59 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
-                            <TextBlock Grid.Row="0" Text="浮窗位置" FontSize="12"
+                            <TextBlock x:Name="TxtPosLabel" Grid.Row="0" Text="{DynamicResource L.PosLabel}" FontSize="12"
                                        VerticalAlignment="Center"
                                        Foreground="{DynamicResource TextSecondary}" />
-                            <StackPanel Grid.Row="0" Grid.Column="1" x:Name="PosRow"
-                                        Orientation="Horizontal"
-                                        HorizontalAlignment="Right" Margin="12,0,0,0">
-                                <RadioButton x:Name="PosLeft" Content="左上" Style="{StaticResource SegButton}"
-                                             Click="OnPositionPicked" />
-                                <RadioButton x:Name="PosCenter" Content="中上" Style="{StaticResource SegButton}"
-                                             Click="OnPositionPicked" />
-                                <RadioButton x:Name="PosRight" Content="右上" Style="{StaticResource SegButton}"
-                                             Margin="0" Click="OnPositionPicked" />
-                            </StackPanel>
-
-                            <TextBlock Grid.Row="1" Text="浮窗显示快捷键" FontSize="12"
+                            <TextBlock x:Name="TxtHotkeyLabel" Grid.Row="1" Text="{DynamicResource L.HotkeyLabel}" FontSize="12"
                                        VerticalAlignment="Center" Margin="0,10,0,0"
                                        Foreground="{DynamicResource TextSecondary}" />
-                            <!-- 输入框宽度跟着上一行「左上 / 中上 / 右上」那组按钮走：
-                                 右端与「右上」右边界对齐，左端与「左上」左边界对齐。
-                                 撑满整列会明显长出一截（比按钮组多 60 多 DIP），看着就不是一组控件。
-                                 绑 ActualWidth 而不是写死数值：按钮宽度由字号和内边距决定，
-                                 写死一次之后换字号就再对不上了。 -->
-                            <Border Grid.Row="1" Grid.Column="1" x:Name="HotkeyBox" Height="28"
-                                    HorizontalAlignment="Right"
-                                    Width="{Binding ActualWidth, ElementName=PosRow}"
-                                    Margin="0,10,0,0"
-                                    Background="{DynamicResource InputBg}"
-                                    BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1"
-                                    CornerRadius="6" Cursor="Hand" Focusable="True"
-                                    FocusVisualStyle="{x:Null}"
-                                    MouseLeftButtonDown="OnHotkeyBoxClick"
-                                    PreviewKeyDown="OnHotkeyKeyDown"
-                                    LostKeyboardFocus="OnHotkeyLostFocus"
-                                    ToolTip="点一下再按组合键；Esc 取消，退格清除">
-                                <TextBlock x:Name="TxtHotkey" Text="未设置" FontSize="12"
-                                           Foreground="{DynamicResource TextSecondary}"
-                                           TextTrimming="CharacterEllipsis" TextAlignment="Center"
-                                           Margin="8,0" VerticalAlignment="Center" />
-                            </Border>
+
+                            <!-- 按钮组和热键框共用这一个内层 Grid，宽度由内容天然统一：
+                                 两者同属同一个网格，热键框默认 Stretch 就会撑到「组里最宽的那一项」，
+                                 不需要任何宽度绑定，也不需要手算 3×70 + 2×6 ——
+                                 手算版本在 1.25 DPI 下会翻车：70 DIP 落到物理像素是 87.5 → 88，
+                                 每枚按钮实际 70.4，三枚就把 PosRow 撑到 223.2，
+                                 显式 Width 被子项撑破（ActualWidth 取 max(内容, Width)），
+                                 最后右端越出卡片 0.6 DIP。 -->
+                            <Grid Grid.Row="0" Grid.RowSpan="2" Grid.Column="1"
+                                  HorizontalAlignment="Left" Margin="12,0,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel x:Name="PosRow" Grid.Row="0" Orientation="Horizontal">
+                                    <!-- 三档用固定宽度，保证中英文都等宽。
+                                         不能用 MinWidth + 右对齐：那样首枚按钮的 1px 左边框和左圆角
+                                         会被 WPF 裁掉（截图上就是「左上按钮缺左边框」）。 -->
+                                    <RadioButton x:Name="PosLeft" Content="{DynamicResource L.PosLeft}" Style="{StaticResource SegButton}"
+                                                 Width="68" Click="OnPositionPicked" />
+                                    <RadioButton x:Name="PosCenter" Content="{DynamicResource L.PosCenter}" Style="{StaticResource SegButton}"
+                                                 Width="68" Click="OnPositionPicked" />
+                                    <RadioButton x:Name="PosRight" Content="{DynamicResource L.PosRight}" Style="{StaticResource SegButton}"
+                                                 Width="68" Margin="0" Click="OnPositionPicked" />
+                                </StackPanel>
+
+                                <!-- 输入框左端与「左上」左边界、右端与「右上」右边界完全重合：
+                                     靠的是与 PosRow 同处一个网格列（Stretch），而不是绑 ActualWidth。
+                                     绑定写法会让「列宽 ← 按钮组」与「按钮组 ← 列宽」互为因果，
+                                     列被压窄时按钮组越过左边界，首枚按钮的边框就被裁掉了。 -->
+                                <Border Grid.Row="1" x:Name="HotkeyBox" Height="28"
+                                        Margin="0,10,0,0"
+                                        Background="{DynamicResource InputBg}"
+                                        BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1"
+                                        CornerRadius="6" Cursor="Hand" Focusable="True"
+                                        FocusVisualStyle="{x:Null}"
+                                        MouseLeftButtonDown="OnHotkeyBoxClick"
+                                        PreviewKeyDown="OnHotkeyKeyDown"
+                                        LostKeyboardFocus="OnHotkeyLostFocus"
+                                        ToolTip="{DynamicResource L.HotkeyTip}">
+                                    <TextBlock x:Name="TxtHotkey" Text="{DynamicResource L.HotkeyNone}" FontSize="12"
+                                               Foreground="{DynamicResource TextSecondary}"
+                                               TextTrimming="CharacterEllipsis" TextAlignment="Center"
+                                               Margin="8,0" VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
                         </Grid>
 
                     </StackPanel>
@@ -535,9 +555,9 @@
                             </Grid.RowDefinitions>
 
                             <StackPanel Grid.Row="0">
-                                <TextBlock x:Name="TxtTitleFrame" Text="帧数采集" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
+                                <TextBlock x:Name="TxtTitleFrame" Text="{DynamicResource L.SecFrame}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
 
-                                <TextBlock Text="帧数、1% Low 与 CPU 温度需要管理员权限。"
+                                <TextBlock Text="{DynamicResource L.FrameHint}"
                                            FontSize="12" LineHeight="19" TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextSecondary}" />
                             </StackPanel>
@@ -551,7 +571,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="采集目标" FontSize="12" VerticalAlignment="Center"
+                                <TextBlock Text="{DynamicResource L.TargetLabel}" FontSize="12" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondary}" />
                                 <TextBlock x:Name="TxtTarget" Grid.Column="1" Text="—" FontSize="12"
                                            Margin="12,0,0,0" VerticalAlignment="Center"
@@ -572,17 +592,17 @@
                                     </Grid.ColumnDefinitions>
                                     <Ellipse x:Name="DotStatus" Width="8" Height="8" Fill="{DynamicResource DotIdle}"
                                              VerticalAlignment="Top" Margin="0,5,7,0" />
-                                    <TextBlock x:Name="TxtFrameStatus" Grid.Column="1" Text="检测中…" FontSize="12.5"
+                                    <TextBlock x:Name="TxtFrameStatus" Grid.Column="1" Text="{DynamicResource L.Detecting}" FontSize="12.5"
                                                Foreground="{DynamicResource TextPrimary}"
                                                TextWrapping="Wrap" MaxWidth="248" />
-                                    <Button x:Name="BtnRecover" Grid.Column="2" Content="恢复"
+                                    <Button x:Name="BtnRecover" Grid.Column="2" Content="{DynamicResource L.Recover}"
                                             Style="{StaticResource GhostButton}" FontSize="12"
                                             Padding="9,4" Margin="8,0,0,0" VerticalAlignment="Top"
                                             Visibility="Collapsed" Click="OnRecoverClick"
-                                            ToolTip="重建帧采集：停掉当前采集、清掉残留的 ETW 会话后重新拉起" />
+                                            ToolTip="{DynamicResource L.RecoverTip}" />
                                 </Grid>
 
-                                <Button x:Name="BtnElevate" Content="以管理员身份启动" Style="{StaticResource PrimaryButton}"
+                                <Button x:Name="BtnElevate" Content="{DynamicResource L.Elevate}" Style="{StaticResource PrimaryButton}"
                                         HorizontalAlignment="Left" Padding="14,6" Margin="0,12,0,0"
                                         Click="OnElevateClick" />
                             </StackPanel>
@@ -590,18 +610,36 @@
                     </Border>
 
                     <Grid x:Name="FooterRow" Grid.Row="1" Margin="0,12,0,0">
-                        <!-- 这一行挤了三个按钮，左边提示语要跟着收短：
-                             「改动即时生效并自动保存」有 132 DIP 宽，右列只有 353，会让文字钻到按钮底下。 -->
-                        <TextBlock Text="改动自动保存" FontSize="11"
-                                   Foreground="{DynamicResource TextSecondary}"
-                                   VerticalAlignment="Center" />
+                        <!-- 底栏只放按钮，不再有「自动保存」提示文字。
+                             原因是空间：四个按钮按双语更宽者定宽（零位移的代价）合计 284.8 DIP，
+                             而这一行只有约 328 DIP，剩下的 43 DIP 连中文「自动保存」都放不下，
+                             英文 "Auto-save" 更不行 —— 结果就是两语言都显示成 "Aut…"。
+                             那句话的价值远不如「切换语言按钮不跳」，所以把信息挪进
+                             「完成」按钮的 tooltip，底栏留给按钮。 -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button x:Name="BtnAbout" Content="版本与更新" Style="{StaticResource GhostButton}"
-                                    Padding="10,6" Margin="0,0,8,0" Click="OnAboutClick" />
-                            <Button x:Name="BtnDefaults" Content="恢复默认" Style="{StaticResource GhostButton}"
-                                    Padding="10,6" Margin="0,0,8,0" Click="OnResetDefaults" />
-                            <Button x:Name="BtnDone" Content="完成" Style="{StaticResource PrimaryButton}"
-                                    Padding="16,6" Click="OnCloseClick" />
+                            <!-- 语言切换：中/Eng 两个词都印在按钮上，当前语言那个用强调色 ——
+                                 这样既看得出「现在是哪个」，也看得出「按下去会变成哪个」。
+                                 两个 TextBlock 的字色由 RefreshLangUi() 按当前语言切。 -->
+                            <Button x:Name="BtnLang" Style="{StaticResource GhostButton}"
+                                    Padding="7,6" Margin="0,0,8,0" Click="OnLangClick"
+                                    ToolTip="{DynamicResource L.LangSwitchTip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="TxtLangZh" Text="中" FontSize="12"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="/" FontSize="11" Margin="3,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextHint}" />
+                                    <TextBlock x:Name="TxtLangEn" Text="Eng" FontSize="12"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnAbout" Content="{DynamicResource L.AboutBtn}" Style="{StaticResource GhostButton}"
+                                    Padding="8,6" Margin="0,0,8,0" Click="OnAboutClick" />
+                            <Button x:Name="BtnDefaults" Content="{DynamicResource L.ResetDefaults}" Style="{StaticResource GhostButton}"
+                                    Padding="8,6" Margin="0,0,8,0" Click="OnResetDefaults" />
+                            <Button x:Name="BtnDone" Content="{DynamicResource L.Done}" Style="{StaticResource PrimaryButton}"
+                                    Padding="16,6" Click="OnCloseClick"
+                                    ToolTip="{DynamicResource L.DoneTip}" />
                         </StackPanel>
                     </Grid>
                 </Grid>

@@ -1,7 +1,7 @@
-<Window x:Class="PerfOverlay.Views.DriverPromptWindow"
+﻿<Window x:Class="PerfOverlay.Views.DriverPromptWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="CPU 温度"
+        Title="{DynamicResource L.CpuTempTitle}"
         Width="432"
         SizeToContent="Height"
         WindowStyle="None"
@@ -23,13 +23,13 @@
 
             <!-- 标题栏 -->
             <Grid Grid.Row="0" Height="38" Background="{DynamicResource TitleBarBg}" MouseLeftButtonDown="OnTitleBarMouseDown">
-                <TextBlock Text="CPU 温度" FontSize="13" FontWeight="SemiBold"
+                <TextBlock Text="{DynamicResource L.CpuTempTitle}" FontSize="13" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimary}"
                            Margin="18,0" VerticalAlignment="Center" />
 
                 <Button Width="28" Height="28" HorizontalAlignment="Right"
                         Margin="0,0,10,0" Background="Transparent" BorderThickness="0"
-                        Cursor="Hand" Click="OnCancelClick" ToolTip="关闭">
+                        Cursor="Hand" Click="OnCancelClick" ToolTip="{DynamicResource L.Close}">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7">
@@ -73,9 +73,9 @@
                 </Border>
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-                    <Button x:Name="BtnCancel" Content="取消" Style="{StaticResource GhostButton}"
+                    <Button x:Name="BtnCancel" Content="{DynamicResource L.Cancel}" Style="{StaticResource GhostButton}"
                             Click="OnCancelClick" />
-                    <Button x:Name="BtnPrimary" Content="下载并安装" Style="{StaticResource PrimaryButton}"
+                    <Button x:Name="BtnPrimary" Content="{DynamicResource L.DrvInstallBtn}" Style="{StaticResource PrimaryButton}"
                             Margin="10,0,0,0" Click="OnPrimaryClick" />
                 </StackPanel>
             </StackPanel>

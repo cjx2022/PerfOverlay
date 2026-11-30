@@ -9,7 +9,11 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.3 MB &nbsp;|&nbsp; <b>版本</b> v1.0.1 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>简体中文</b> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.3 MB &nbsp;|&nbsp; <b>版本</b> v1.0.2 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
@@ -36,6 +40,7 @@
 首次启动只开「帧数 FPS」与「1% Low」，其余关闭 —— 默认就是很短一条。未勾选的指标不打开计数器、不占句柄。
 
 - **外观**：主题 浅色 / 深色 / 跟随系统（即时生效）· 字号 小 / 中 / 大 · 文字色六种 · 描边 · 不透明度 30–100% · 刷新 0.25–2 s
+- **语言**：中文 / English，底栏一键切换（即时生效，不用重启），首次启动跟随 Windows 界面语言
 - **交互**：拖动换位置（会记住）· 双击开面板 · 右键菜单（面板 / 隐藏 / 退出）· 托盘双击开面板
 - **行为**：锁定位置 · 鼠标穿透 · 开机自启 · 显示托盘图标 · 复位到右上角
 
@@ -66,7 +71,7 @@
 
 ## 下载与使用
 
-1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.0.1.exe`。
+1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.0.2.exe`。
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 

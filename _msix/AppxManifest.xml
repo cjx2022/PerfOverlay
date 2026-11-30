@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap desktop rescap">
+
+  <!--
+    MSIX 打包清单 · PerfOverlay v1.0.2
+
+    Publisher / Identity.Name 说明（提交前必读）：
+      Publisher 必须与合作伙伴中心账号的「发布者显示名称」对应的 CN 完全一致，
+      否则上传时会被拒。这里先用 CN=BillChen 作为本地占位，
+      等开发者账号注册完成后，按 Partner Center → 应用 → 保留名称 页面给出的
+      实际 Publisher 值替换（两处：本节点 + Properties/PublisherDisplayName）。
+
+    Version 用四段式 1.0.2.0，对应 exe 的 AssemblyVersion。
+
+    语言策略（v1.0.2 起）：单包双语，不按语言拆产品。
+    下面两个 Resource 是同一个包声明的支持语言，商店会据此显示「支持语言」，
+    并在 Partner Center 自动带出中文/英文两种 Store listing 可填。
+    应用内语言由 L10n 自动检测 Windows 界面语言 + 用户手点「中/Eng」切换，
+    不依赖 Windows 的 PRI 资源包（两套 XAML 字典已编译进 exe，离线可切）。
+    -->
+  <Identity
+    Name="BillChen.PerfOverlay"
+    Publisher="CN=BillChen"
+    Version="1.0.2.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>PerfOverlay 性能浮窗</DisplayName>
+    <PublisherDisplayName>BillChen</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <!-- 1809 = 10.0.17763，与 README 的最低系统要求一致 -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-cn" />
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="PerfOverlay"
+      Executable="PerfOverlay.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="PerfOverlay 性能浮窗"
+        Description="一行读数，常驻桌面右上角。透明背景、无边框、不挡操作。"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+
+      <Extensions>
+        <!--
+          注册表自启在 MSIX 容器里被虚拟化，HKCU\Run 写不进真实位置。
+          这里用 MSIX 原生 startupTask 替代；Enabled=false 表示装完不自动启动，
+          与原版「默认不自启」一致。用户可在设置 → 启动 里打开。
+        -->
+        <desktop:Extension
+          Category="windows.startupTask"
+          Executable="PerfOverlay.exe"
+          EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask
+            TaskId="PerfOverlay.Startup"
+            Enabled="false"
+            DisplayName="PerfOverlay 性能浮窗" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- 桌面桥（Win32 打包为 MSIX）必须声明；只授予完整信任，不加任何设备能力 -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

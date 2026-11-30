@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
@@ -30,7 +30,7 @@ namespace PerfOverlay.Services
         private uint _bufferSize;
 
         private bool _ok;
-        private string _why = "未初始化";
+        private string _why = L10n.T("L.WhyNotInit");
         private long _luidFilter;          // 0 = 不过滤，取全机最忙引擎
 
         public string Status { get { return _why; } }
@@ -63,7 +63,7 @@ namespace PerfOverlay.Services
             if (rc != ERROR_SUCCESS)
             {
                 _query = IntPtr.Zero;
-                _why = string.Format("PDH 查询创建失败（0x{0:X8}）", rc);
+                _why = L10n.F("L.WhyPdhCreate", rc);
                 return false;
             }
 
@@ -73,14 +73,14 @@ namespace PerfOverlay.Services
             {
                 PdhCloseQuery(_query);
                 _query = IntPtr.Zero;
-                _why = string.Format("GPU 引擎计数器不可用（0x{0:X8}）", rc);
+                _why = L10n.F("L.WhyPdhCounter", rc);
                 return false;
             }
 
             // 第一次采集只是建立基线，值还不成立，丢弃
             PdhCollectQueryData(_query);
             _ok = true;
-            _why = "正常";
+            _why = L10n.T("L.WhyOk");
             return true;
         }
 
@@ -95,7 +95,7 @@ namespace PerfOverlay.Services
             uint rc = PdhCollectQueryData(_query);
             if (rc != ERROR_SUCCESS)
             {
-                _why = string.Format("PDH 采集失败（0x{0:X8}）", rc);
+                _why = L10n.F("L.WhyPdhCollect", rc);
                 return false;
             }
 
@@ -118,7 +118,7 @@ namespace PerfOverlay.Services
 
                 if (rc != ERROR_SUCCESS)
                 {
-                    _why = string.Format("PDH 读取计数器数组失败（0x{0:X8}）", rc);
+                    _why = L10n.F("L.WhyPdhArray", rc);
                     return false;
                 }
                 break;
@@ -126,7 +126,7 @@ namespace PerfOverlay.Services
 
             if (_buffer == IntPtr.Zero || itemCount == 0)
             {
-                _why = "没有 GPU 引擎实例";
+                _why = L10n.T("L.WhyNoEngine");
                 return false;
             }
 
@@ -157,8 +157,8 @@ namespace PerfOverlay.Services
             {
                 // 桌面静止时全部引擎都是 0，这是真实值，不是失败
                 percent = 0;
-                Detail = "GPU 空闲（所有引擎 0%）";
-                _why = "正常";
+                Detail = L10n.T("L.DetailGpuIdle");
+                _why = L10n.T("L.WhyOk");
                 _ok = true;
                 return true;
             }
@@ -175,8 +175,8 @@ namespace PerfOverlay.Services
 
             if (best > 100) best = 100;
             percent = best;
-            Detail = string.Format("{0} 个引擎，最忙：{1} {2:0}%", engineSum.Count, bestKey, best);
-            _why = "正常";
+            Detail = L10n.F("L.DetailGpuBusy", engineSum.Count, bestKey, best);
+            _why = L10n.T("L.WhyOk");
             _ok = true;
             return true;
         }

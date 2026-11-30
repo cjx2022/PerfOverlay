@@ -87,7 +87,7 @@ namespace PerfOverlay.Services
                 if (tag == "")
                 {
                     r.Failed = true;
-                    r.Error = "GitHub 返回的内容里没有版本号";
+                    r.Error = L10n.T("L.ErrNoVersion");
                     return r;
                 }
 
@@ -107,7 +107,7 @@ namespace PerfOverlay.Services
             catch (Exception ex)
             {
                 r.Failed = true;
-                r.Error = "检查失败：" + Short(ex.Message);
+                r.Error = L10n.F("L.ErrCheckPrefix", Short(ex.Message));
                 return r;
             }
         }
@@ -119,27 +119,27 @@ namespace PerfOverlay.Services
             if (resp != null)
             {
                 int code = (int)resp.StatusCode;
-                if (code == 403 || code == 429) return "GitHub 接口访问受限（" + code + "），请稍后重试";
-                if (code == 404) return "GitHub 上找不到发布记录（404）";
-                if (code >= 500) return "GitHub 服务暂时不可用（" + code + "）";
-                return "GitHub 返回 " + code;
+                if (code == 403 || code == 429) return L10n.F("L.Err403", code);
+                if (code == 404) return L10n.T("L.Err404");
+                if (code >= 500) return L10n.F("L.Err500", code);
+                return L10n.F("L.ErrHttp", code);
             }
 
             switch (we.Status)
             {
-                case WebExceptionStatus.Timeout: return "连接 GitHub 超时，请检查网络后重试";
-                case WebExceptionStatus.NameResolutionFailure: return "域名解析失败，请检查网络";
-                case WebExceptionStatus.ProxyNameResolutionFailure: return "代理配置有问题，解析不了代理地址";
-                case WebExceptionStatus.ConnectFailure: return "连不上 GitHub（网络或代理不通）";
-                case WebExceptionStatus.TrustFailure: return "HTTPS 证书校验失败（时间不对或被拦截）";
-                case WebExceptionStatus.SecureChannelFailure: return "TLS 握手失败（系统协议版本过旧）";
-                default: return "网络错误：" + Short(we.Message);
+                case WebExceptionStatus.Timeout: return L10n.T("L.ErrTimeout");
+                case WebExceptionStatus.NameResolutionFailure: return L10n.T("L.ErrDns");
+                case WebExceptionStatus.ProxyNameResolutionFailure: return L10n.T("L.ErrProxyDns");
+                case WebExceptionStatus.ConnectFailure: return L10n.T("L.ErrConnect");
+                case WebExceptionStatus.TrustFailure: return L10n.T("L.ErrTrust");
+                case WebExceptionStatus.SecureChannelFailure: return L10n.T("L.ErrTls");
+                default: return L10n.F("L.ErrNetwork", Short(we.Message));
             }
         }
 
         private static string Short(string s)
         {
-            if (string.IsNullOrEmpty(s)) return "未知错误";
+            if (string.IsNullOrEmpty(s)) return L10n.T("L.ErrUnknown");
             s = s.Replace("\r", " ").Replace("\n", " ").Trim();
             return s.Length > 60 ? s.Substring(0, 60) + "…" : s;
         }

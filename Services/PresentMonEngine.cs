@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -758,14 +758,14 @@ namespace PerfOverlay.Services
             {
                 if (_targetPid <= 0)
                 {
-                    snap.Message = "等待前台窗口";
+                    snap.Message = L10n.T("L.PmWaitWindow");
                     return snap;
                 }
 
                 // 队列里的旧帧不能一直当作实时值显示（切窗口、画面静止、进程退出）
                 if (_lastFrameWall > 0 && NowSeconds() - _lastFrameWall > StaleSeconds)
                 {
-                    snap.Message = "无新帧（画面静止或已切换）";
+                    snap.Message = L10n.T("L.PmNoNewFrames");
                     return snap;
                 }
 
@@ -785,7 +785,7 @@ namespace PerfOverlay.Services
                 int count = q.Count;
                 if (count < MinFramesForFps)
                 {
-                    snap.Message = "采样中";
+                    snap.Message = L10n.T("L.PmSampling");
                     return snap;
                 }
 
@@ -845,7 +845,7 @@ namespace PerfOverlay.Services
                     snap.PresentMode = _lastMode == null ? "" : _lastMode;
                     if (_idxUntilDisplayed < 0)
                     {
-                        snap.LatencyMessage = "采集器未提供延迟列";
+                        snap.LatencyMessage = L10n.T("L.PmNoLatencyCol");
                     }
                     else
                     {

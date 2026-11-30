@@ -39,6 +39,25 @@ namespace PerfOverlay.Views
             ApplyMode(mode);
         }
 
+        /// <summary>诊断用：造一个实例量布局。挪到屏幕外 + 全透明，且不进模态。</summary>
+        internal static DriverPromptWindow CreateForAudit(Mode mode)
+        {
+            var w = new DriverPromptWindow(mode, null)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -4200,
+                Top = 0,
+                Opacity = 0
+            };
+            return w;
+        }
+
+        /// <summary>诊断用：底部两个按钮。英文文案比中文长得多，固定 432 宽下最容易挤在一起。</summary>
+        public System.Windows.FrameworkElement[] ActionButtons()
+        {
+            return new System.Windows.FrameworkElement[] { BtnCancel, BtnPrimary };
+        }
+
         /// <summary>打开提示窗（模态）。onInstalled 在安装成功后调用，用于刷新采集端状态。</summary>
         public static void ShowPrompt(Window owner, Mode mode, Action onInstalled)
         {
@@ -57,25 +76,21 @@ namespace PerfOverlay.Views
             switch (mode)
             {
                 case Mode.Elevate:
-                    TxtHead.Text = "驱动已就绪，还差管理员权限";
-                    TxtBody.Text =
-                        "PawnIO 的设备对象只允许 SYSTEM 与 Administrators 访问（INF 里写死的 ACL），"
-                        + "所以读 CPU 温度必须以管理员身份运行本程序。\n\n"
-                        + "程序启动时本来就会自动提权一次，只有被拒绝或没走上那条路时才会停在这里。"
-                        + "点下面的按钮重启一次即可，浮窗的所有设置都会保留。";
-                    BtnPrimary.Content = "以管理员身份重启";
+                    TxtHead.Text = L10n.T("L.DrvElevateHead");
+                    TxtBody.Text = L10n.T("L.DrvElevateBody");
+                    BtnPrimary.Content = L10n.T("L.DrvElevateBtn");
                     break;
 
                 case Mode.Done:
-                    TxtHead.Text = "已就绪";
-                    TxtBody.Text = "CPU 温度组件已经装好，温度会在一秒内出现在浮窗上。";
-                    BtnPrimary.Content = "完成";
+                    TxtHead.Text = L10n.T("L.DrvReadyHead");
+                    TxtBody.Text = L10n.T("L.DrvReadyBody");
+                    BtnPrimary.Content = L10n.T("L.Done");
                     break;
 
                 default:
-                    TxtHead.Text = "CPU 温度需要一次安装";
+                    TxtHead.Text = L10n.T("L.DrvInstallHead");
                     TxtBody.Text = BuildInstallText();
-                    BtnPrimary.Content = "下载并安装";
+                    BtnPrimary.Content = L10n.T("L.DrvInstallBtn");
                     break;
             }
         }
@@ -84,16 +99,10 @@ namespace PerfOverlay.Views
         {
             string vendor = PawnIoCpuTemp.IsIntel ? "Intel" : "AMD";
             string source = PawnIoCpuTemp.IsIntel
-                ? "目标温度与实测偏移只能从 MSR 寄存器（0x1A2 / 0x1B1）里读"
-                : "封装温度只能从 SMN 寄存器（0x00059800）里读";
+                ? L10n.T("L.DrvSourceMsr")
+                : L10n.T("L.DrvSourceSmn");
 
-            return "Windows 用户态没有稳定的读 CPU 温度接口。你的处理器是 " + vendor + "，"
-                 + source + "，而这需要内核态驱动。\n\n"
-                 + "本程序不带驱动（新建内核驱动必须由微软签名，要企业证书与审核流程）。"
-                 + "改为引导安装 PawnIO：微软签名、内存完整性（HVCI）兼容、不在易受攻击驱动阻止列表里，"
-                 + "装完约 1 MB，随时可以在「应用和功能」里正常卸载。\n\n"
-                 + "接下来会发生三件事：下载官方安装包（约 3.3 MB）→ 校验数字签名 → "
-                 + "弹出一次管理员授权并静默安装。不装也不影响其它任何指标，CT 显示 -- 而已。";
+            return L10n.F("L.DrvBody", vendor, source);
         }
 
         private void SetStatus(string text, bool isError)
@@ -141,7 +150,7 @@ namespace PerfOverlay.Views
         private void RestartElevated()
         {
             SetBusy(true);
-            SetStatus("正在请求管理员权限…", false);
+            SetStatus(L10n.T("L.DrvRequestAdmin"), false);
 
             // 复用程序已有的提权链路：与「以管理员身份启动」按钮同一条路
             string err = PrivilegeHelper.RestartElevated("--startup --takeover");
@@ -152,14 +161,14 @@ namespace PerfOverlay.Views
             }
 
             SetBusy(false);
-            SetStatus("提权失败：" + err, true);
+            SetStatus(L10n.F("L.DrvElevateFail", err), true);
         }
 
         private void StartInstall()
         {
             SetBusy(true);
-            SetStatus("正在下载安装程序（约 3.3 MB）…", false);
-            BtnPrimary.Content = "安装中…";
+            SetStatus(L10n.T("L.DrvDownloading"), false);
+            BtnPrimary.Content = L10n.T("L.DrvInstalling");
 
             // 网络下载 + 安装器等待都是阻塞调用，扔后台线程，别冻住界面
             var t = new Thread(InstallWorker) { IsBackground = true, Name = "PerfOverlay.PawnIoInstall" };
@@ -174,13 +183,11 @@ namespace PerfOverlay.Views
             string path = PawnIoInstaller.EnsureSetup(out why);
             if (path == null)
             {
-                Fail("安装包获取失败：" + why + "\n\n"
-                     + "如果网络访问 GitHub 不稳定，可以手动下载：" + PawnIoInstaller.OfficialUrl
-                     + "\n下载后放到「" + PawnIoInstaller.CachePath + "」再点一次即可。");
+                Fail(L10n.F("L.DrvDownloadFail", why, PawnIoInstaller.OfficialUrl, PawnIoInstaller.CachePath));
                 return;
             }
 
-            Ui(() => SetStatus("正在安装驱动（马上会弹出管理员授权）…", false));
+            Ui(() => SetStatus(L10n.T("L.DrvInstallingDrv"), false));
 
             string err = PawnIoInstaller.Install(path);
             if (err != null)
@@ -209,7 +216,7 @@ namespace PerfOverlay.Views
                 Ui(() =>
                 {
                     ApplyMode(Mode.Done);
-                    SetStatus("安装完成，驱动已就绪。", false);
+                    SetStatus(L10n.T("L.DrvInstallDone"), false);
                     SetBusy(false);
                     var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1100) };
                     timer.Tick += delegate
@@ -225,7 +232,7 @@ namespace PerfOverlay.Views
                 Ui(() =>
                 {
                     ApplyMode(Mode.Elevate);
-                    SetStatus("驱动已装好，但当前进程读不到设备 —— " + openWhy, false);
+                    SetStatus(L10n.F("L.DrvNoAccess", openWhy), false);
                     SetBusy(false);
                 });
             }
@@ -235,7 +242,7 @@ namespace PerfOverlay.Views
         {
             Ui(() =>
             {
-                BtnPrimary.Content = "重试";
+                BtnPrimary.Content = L10n.T("L.DrvRetry");
                 SetBusy(false);
                 SetStatus(message, true);
             });

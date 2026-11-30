@@ -100,9 +100,9 @@ namespace PerfOverlay
                 LogError("OnStartup", ex);
                 try
                 {
-                    MessageBox.Show("性能浮窗启动失败：\n\n" + ex.Message +
-                        "\n\n详细日志：" + Path.Combine(Path.GetTempPath(), "perfoverlay-error.log"),
-                        "性能浮窗", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(L10n.F("L.StartupFailed", ex.Message,
+                            Path.Combine(Path.GetTempPath(), "perfoverlay-error.log")),
+                        L10n.T("L.AppTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 catch (Exception) { }
                 Shutdown(1);
@@ -154,6 +154,19 @@ namespace PerfOverlay
             // 一份现场都没有，只能猜。每 5 秒一行、512 KB 自动轮转，代价可忽略。
             // --no-diag 可关。
             _diagnostic = !HasArg(e.Args, "--no-diag");
+
+            // --lang zh|en：必须在所有自检分支之前生效。
+            // 那些分支（--selftest / --measure-settings / --window-audit…）都在
+            // 加载 settings.json 之前就 return 了，把语言应用放到后面等于白写 ——
+            // 自检会永远跑在中文下，「英文版布局过没过」就无从验证。
+            string earlyLang = ArgValue(e.Args, "--lang");
+            if (!string.IsNullOrEmpty(earlyLang)) L10n.Apply(earlyLang);
+
+            // 所有 -- 开头的自检入口都只读：它们会构造真实视图、模拟点击语言按钮，
+            // 那条链路末端是延时落盘，跑一次量测就会把用户的 Language 从 auto 固化成
+            // 具体语言（从此不再跟随系统）。判据用「有没有任何自检开关」而不是逐个列，
+            // 免得以后新增入口忘了加。
+            if (IsDiagnosticRun(e.Args)) SettingsStore.SaveSuppressed = true;
 
             // --sw：强制软件渲染（必须在建任何 UI 之前设）。用来对比「WPF 走 D3D 时
             // 会把显卡驱动整包映射进来」到底吃掉多少工作集。
@@ -464,6 +477,13 @@ namespace PerfOverlay
             string themeOverride = ArgValue(e.Args, "--theme");
             if (!string.IsNullOrEmpty(themeOverride)) ThemeManager.Apply(themeOverride);
             LogInfo("Theme", "effective=" + ThemeManager.Effective + " setting=" + (_settings.Theme ?? "(null)"));
+
+            // 语言与主题同一个道理：必须在建任何窗口之前把字典换好，否则第一帧会是中文再跳成英文。
+            L10n.Apply(_settings.Language);
+            // --lang zh / en：只覆盖本次运行，方便自检两种语言各跑一遍而不动用户配置。
+            string langOverride = ArgValue(e.Args, "--lang");
+            if (!string.IsNullOrEmpty(langOverride)) L10n.Apply(langOverride);
+            LogInfo("Lang", "effective=" + L10n.Current + " setting=" + (_settings.Language ?? "(null)"));
 
             // ---- 温度探针：列出 LibreHardwareMonitor 能读到的所有温度传感器 ----
             if (HasArg(e.Args, "--temp-probe") || HasArg(e.Args, "--lhm-probe"))
@@ -1115,6 +1135,90 @@ namespace PerfOverlay
             bool btnsOk = squeezed == 0 && overflow == 0;
             if (!btnsOk) fails++;
 
+            // ---- 界面语言：两份字典键一致，且没有任何一处把 key 直接显示出来 ----
+            // 后半句是最硬的证据：某个键缺失时 DynamicResource 解析失败，控件的 Text
+            // 会退回 XAML 里写的那串原样文本，也就是 "{DynamicResource L.Xxx}"，
+            // 渲染出来就是 key 名。遍历实际文本比「我改过一遍」可靠得多。
+            string keyDiff = L10n.KeyDiff();
+            int keyCount = L10n.KeyCount(L10n.Current);
+            var unresolved = new StringBuilder();
+            foreach (var tb in FindVisuals<System.Windows.Controls.TextBlock>(w))
+            {
+                string t = tb.Text ?? "";
+                if (t.StartsWith("L.", StringComparison.Ordinal)) unresolved.Append(t).Append(' ');
+            }
+            foreach (var cc in FindVisuals<System.Windows.Controls.ContentControl>(w))
+            {
+                string t = cc.Content as string;
+                if (t != null && t.StartsWith("L.", StringComparison.Ordinal)) unresolved.Append(t).Append(' ');
+            }
+            bool langOk = keyDiff.Length == 0 && keyCount > 100 && unresolved.Length == 0;
+            if (!langOk) fails++;
+            sb.AppendLine(string.Format(
+                "   界面语言 = {0}／键 {1} 个／两表差异 {2}／未解析的 key {3} => {4}",
+                L10n.Current, keyCount,
+                keyDiff.Length == 0 ? "无" : keyDiff,
+                unresolved.Length == 0 ? "无" : unresolved.ToString(),
+                langOk ? "OK" : "FAIL"));
+
+            // ---- 语言按钮：切过去再切回来，全程走「用户点按钮」的同一条路径 ----
+            // 只验语言值变了不够：按钮看上去没变化的话，用户根本不知道自己点成功了。
+            // 所以同时断言「中」「Eng」两个字色按当前语言互换。
+            var langSegs = w.LangSegments();
+            string langBefore = L10n.Current;
+            var colorBefore = new[] { SegColor(langSegs[0]), SegColor(langSegs[1]) };
+            string snapBefore = w.GeometrySnapshot();
+            string langAfter = w.ToggleLanguageForAudit();
+            var colorAfter = new[] { SegColor(langSegs[0]), SegColor(langSegs[1]) };
+            string snapAfter = w.GeometrySnapshot();
+            string langBack = w.ToggleLanguageForAudit();
+            string snapBack = w.GeometrySnapshot();
+
+            bool langToggled = langAfter != langBefore && langBack == langBefore;
+            bool colorsSwap = colorBefore[0] != colorBefore[1]
+                           && colorAfter[0] != colorAfter[1]
+                           && colorBefore[0] == colorAfter[1]
+                           && colorBefore[1] == colorAfter[0];
+            bool langBtnOk = langToggled && colorsSwap;
+            if (!langBtnOk) fails++;
+            sb.AppendLine(string.Format(
+                "   语言按钮 = {0}→{1}→{2}／字色互换 {3} => {4}",
+                langBefore, langAfter, langBack,
+                colorsSwap ? "是" : "否", langBtnOk ? "OK" : "FAIL"));
+            // 切回后控件文字也要跟着回中文，这里顺手复核一次：语言值回去了但界面没回去，
+            // 就是「刷新漏了」(DynamicResource 会自己变，代码赋过值的那几处不会)。
+            bool backTextOk = L10n.Current == langBefore
+                              && (L10n.T("L.Done") == (langBefore == L10n.En ? "Done" : "完成"));
+            if (!backTextOk) fails++;
+            sb.AppendLine(string.Format("   切回后文案 = {0} => {1}",
+                L10n.T("L.Done"), backTextOk ? "OK" : "FAIL"));
+
+            // ---- 切换语言不许有可见位移 ----
+            // 「点一下语言按钮，整排按钮往右挪了 20 DIP」这种问题截图看不出来，
+            // 只有把切换前后的实际几何逐项对齐才抓得住。判据分两档：
+            //   位移动 ≤0.5 DIP（浮点误差）算稳定；超过就是用户能看见的跳。
+            // 尺寸变化不计入失败 —— 文案变了尺寸必然变，那是正常的；
+            // 漂移的本质是「别人的尺寸变化把**我**推走了」，所以看的是 x。
+            string drift = DiffSnapshot(snapBefore, snapAfter, 0.5, true);
+            bool driftOk = drift.Length == 0;
+            if (!driftOk) fails++;
+            sb.AppendLine(string.Format("   切换位移   = {0} => {1}",
+                driftOk ? "零位移" : drift, driftOk ? "OK" : "FAIL"));
+
+            // 切回去必须回到同一组坐标，否则就是「切一次抖一次」，来回点两次攒出累积偏移。
+            string driftBack = DiffSnapshot(snapBefore, snapBack, 0.5, true);
+            bool driftBackOk = driftBack.Length == 0;
+            if (!driftBackOk) fails++;
+            sb.AppendLine(string.Format("   往返一致   = {0} => {1}",
+                driftBackOk ? "零位移" : driftBack, driftBackOk ? "OK" : "FAIL"));
+
+            // ---- 两个固定宽子窗：英文按钮不许重叠、不许出框、整窗不许高过屏幕 ----
+            // 它们不进 --shot 的截图范围，不量就只能等用户看见。
+            string subDetail;
+            bool subOk = CheckSubWindows(w, workH, out subDetail);
+            if (!subOk) fails++;
+            sb.AppendLine("   子窗排版   = " + subDetail + " => " + (subOk ? "OK" : "FAIL"));
+
             // 「显示项目」两列布局：列内左对齐、左右同一行顶对齐、两列不重叠、
             // 每个开关的文字都放得下（Switch 模板固定占 40 DIP 轨道 + 12 DIP 内边距）。
             // 只看截图容易漏掉「文字被压窄一点点」这种问题，这里按 rect 与实测字宽断言。
@@ -1228,7 +1332,6 @@ namespace PerfOverlay
             bool bhApart = bhGap >= 8.0;
             bool behaviorOk = bhColA && bhColB && bhRows && bhApart && bhFits;
             if (!behaviorOk) fails++;
-
             // 卡片标题必须落在「卡内左上」：四张卡等高、内容高矮不同，只要外面套了
             // VerticalAlignment=Center，标题就会被推到竖直中间 —— 截图上看只是"稍微靠下"，
             // 实际差三十多个 DIP，和右边那张卡的标题完全不在一条线上。
@@ -1326,11 +1429,63 @@ namespace PerfOverlay
             sb.AppendLine(string.Format("   卡片对齐  = {0}", align ? "OK" : "FAIL"));
             sb.AppendLine(string.Format("   位置三档  = 同行 {0} / 等宽 {1} / 文字够 {2}（各宽 {3:0.0}）",
                 posSameRow ? "OK" : "FAIL", posSameW ? "OK" : "FAIL", posFits ? "OK" : "FAIL", posBtns[0].ActualWidth));
+            sb.AppendLine("   位置边框  = " + w.PosBorderDebug());
+            // 首枚按钮左边框被裁的根因是按钮组溢出容器（不只是「右对齐」这一个姿势），
+            // 所以判据看富余宽度：负值代表溢出，贴边那侧会被裁掉。
+            double posSlack = w.PosRowSlack;
+            bool posRowLeftAligned = posSlack >= -0.5;
+            if (!posRowLeftAligned) fails++;
+            sb.AppendLine(string.Format("   按钮组富余= {0:0.0} DIP（≥0，负值会裁首枚左边框）=> {1}",
+                posSlack, posRowLeftAligned ? "OK" : "FAIL"));
+
+            // 英文「Text color」比中文「文字颜色」长，标签列太窄时文字会贴到第一个色块上。
+            double colorGap = w.ColorLabelGap();
+            bool colorGapOk = colorGap >= 6.0;
+            if (!colorGapOk) fails++;
+            sb.AppendLine(string.Format("   文字色间距= {0:0.0} DIP（≥6）=> {1}",
+                colorGap, colorGapOk ? "OK" : "FAIL"));
             sb.AppendLine(string.Format("   热键框    = x {0:0.0}..{1:0.0} / 按钮组 {2:0.0}..{3:0.0} / 卡右界 {4:0.0} / 宽 {5:0.0} => {6}",
                 hkPos.X, hkPos.X + hk.ActualWidth, posLeft, posRight, behaviorRight, hk.ActualWidth,
                 (hkInside && hkRightAligned && hkLeftAligned && hkWide) ? "OK" : "FAIL（左右未同时对齐或越界）"));
+            // ---- 底栏：四个按钮 + 左侧提示，必须都装得下、彼此不挤 ----
+            // 按钮宽度随语言变（英文 "Reset defaults" 比「恢复默认」宽），
+            // 给它们按双语更宽者定宽之后，右侧就变宽了 —— 左侧提示文字会被省略成 "Aut..."。
+            // 这条断言就是量「还剩多少给提示」。
+            var fbtns = w.FooterButtons();
+            string[] fnames = { "Lang", "About", "Reset", "Done" };
+            var fdetail = new StringBuilder();
+            double fsum = 0, fMinGap = double.MaxValue;
+            var frects = new System.Windows.Rect[fbtns.Length];
+            for (int i = 0; i < fbtns.Length; i++)
+            {
+                var p = fbtns[i].TranslatePoint(new System.Windows.Point(0, 0), w);
+                frects[i] = new System.Windows.Rect(p.X, p.Y, fbtns[i].ActualWidth, fbtns[i].ActualHeight);
+                fsum += fbtns[i].ActualWidth;
+                fdetail.Append(fnames[i]).Append('=')
+                       .Append(fbtns[i].ActualWidth.ToString("0.0")).Append('/')
+                       .Append(fbtns[i].MinWidth.ToString("0.0")).Append("  ");
+                if (i > 0)
+                {
+                    double g = frects[i].Left - frects[i - 1].Right;
+                    if (g < fMinGap) fMinGap = g;
+                }
+            }
+            bool fOverlap = fMinGap < 3.0;
+            if (fOverlap) fails++;
+            sb.AppendLine(string.Format("   底栏按钮  = 合计 {0:0.0} DIP / 最小间距 {1:0.0} => {2}",
+                fsum, fMinGap, fOverlap ? "FAIL（挤压或重叠）" : "OK"));
+            sb.AppendLine("     明细：" + fdetail.ToString().Trim());
+
+            // 底栏按钮必须整排装得下这一行，否则右对齐会把最左边的「中/Eng」顶出面板。
+            double footerW = w.FooterRowElement.ActualWidth;
+            bool footerFits = fsum + fMinGap * 3 <= footerW + 0.5;
+            if (!footerFits) fails++;
+            sb.AppendLine(string.Format("   底栏装得下= {0:0.0} ≤ {1:0.0} DIP => {2}",
+                fsum + fMinGap * 3, footerW, footerFits ? "OK" : "FAIL（按钮会顶出面板）"));
+
             sb.AppendLine(string.Format("   全部按钮  = {0} 个，压缩 {1} / 越界 {2} => {3}",
-                btnChecked, squeezed, overflow, btnsOk ? "OK" : "FAIL"));            if (!btnsOk && badBtns.Length > 0) sb.AppendLine("     明细：" + badBtns.ToString().Trim());
+                btnChecked, squeezed, overflow, btnsOk ? "OK" : "FAIL"));
+            if (!btnsOk && badBtns.Length > 0) sb.AppendLine("     明细：" + badBtns.ToString().Trim());
             sb.AppendLine(string.Format("   主题三档  = 同行 {0} / 未被压窄 {1} / 不越右界 {2}（右端 {3:0.0} ≤ {4:0.0}）=> {5}",
                 themeSameRow ? "OK" : "FAIL", themeFits ? "OK" : "FAIL", themeInside ? "OK" : "FAIL",
                 themeRightEdge, appearanceRight, themeOk ? "OK" : "FAIL" + themeDetail));
@@ -1343,6 +1498,53 @@ namespace PerfOverlay
                 bhColA ? "OK" : "FAIL", bhColB ? "OK" : "FAIL", bhRows ? "OK" : "FAIL",
                 bhGap, bhFits ? "OK" : "FAIL", behaviorOk ? "OK" : "FAIL"));
             if (!bhFits && bhTight.Length > 0) sb.AppendLine("     放不下：" + bhTight.ToString().Trim());
+
+            // ---- 开关「轨道」对齐 ----
+            // CheckBox 的 Top 相同 ≠ 开关对齐：勾选框高度被内容撑开，同一行左右两个高度
+            // 不等时（一边文字换行）Top 相同而轨道中心能差一截，肉眼就是「开关高低不平」。
+            // 这里量模板里那条 Track 的矩形，按行配对比中心，按列配对比左边缘。
+            var tracks = w.SwitchTracks();
+            var trRect = new System.Windows.Rect[tracks.Length];
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                if (tracks[i] == null) { trRect[i] = System.Windows.Rect.Empty; continue; }
+                var p = tracks[i].TranslatePoint(new System.Windows.Point(0, 0), w);
+                trRect[i] = new System.Windows.Rect(p.X, p.Y, tracks[i].ActualWidth, tracks[i].ActualHeight);
+            }
+            // 索引约定：0-4 显示项目左列 / 5-9 右列 / 10-12 行为左列 / 11-13 行为右列
+            int[][] rowPairs = { new[]{0,5}, new[]{1,6}, new[]{2,7}, new[]{3,8}, new[]{4,9},
+                                 new[]{10,11}, new[]{12,13} };
+            int badRows = 0, badCols = 0;
+            double trackMaxDy = 0, trackMaxDx = 0;
+            var trackBad = new StringBuilder();
+            foreach (var pr in rowPairs)
+            {
+                if (trRect[pr[0]].IsEmpty || trRect[pr[1]].IsEmpty) { trackBad.Append("空矩形;"); badRows++; continue; }
+                double dy = Math.Abs((trRect[pr[0]].Top + trRect[pr[0]].Height / 2)
+                                   - (trRect[pr[1]].Top + trRect[pr[1]].Height / 2));
+                if (dy > trackMaxDy) trackMaxDy = dy;
+                if (dy > 0.5)
+                {
+                    trackBad.Append(string.Format("行{0}-{1}(Δy={2:0.0}) ", pr[0], pr[1], dy));
+                    badRows++;
+                }
+            }
+            // 同列左缘：显示项目 1..4 对 0 / 6..9 对 5；行为 12 对 10 / 13 对 11
+            int[][] colPairs = { new[]{1,0}, new[]{2,0}, new[]{3,0}, new[]{4,0},
+                                 new[]{6,5}, new[]{7,5}, new[]{8,5}, new[]{9,5},
+                                 new[]{12,10}, new[]{13,11} };
+            foreach (var pr in colPairs)
+            {
+                if (trRect[pr[0]].IsEmpty || trRect[pr[1]].IsEmpty) { trackBad.Append("空矩形;"); badCols++; continue; }
+                double dx = Math.Abs(trRect[pr[0]].Left - trRect[pr[1]].Left);
+                if (dx > trackMaxDx) trackMaxDx = dx;
+                if (dx > 0.5) { trackBad.Append(string.Format("列{0}-{1}(Δx={2:0.0}) ", pr[0], pr[1], dx)); badCols++; }
+            }
+            bool trackOk = badRows == 0 && badCols == 0;
+            if (!trackOk) fails++;
+            sb.AppendLine(string.Format("   开关轨道  = 同行中心 {0:0.0} / 同列左缘 {1:0.0} DIP => {2}{3}",
+                trackMaxDy, trackMaxDx, trackOk ? "OK" : "FAIL",
+                trackOk ? "" : "　" + trackBad.ToString().Trim()));
 
             sb.AppendLine(string.Format("   卡片标题  = 贴卡内左上 {0}/{1}（最大 dx {2:0.0} / dy {3:0.0}）=> {4}{5}",
                 titles.Length - titleBad, titles.Length, titleMaxDx, titleMaxDy,
@@ -1438,6 +1640,198 @@ namespace PerfOverlay
             catch (Exception) { }
 
             Shutdown(fails == 0 ? 0 : 2);
+        }
+
+        /// <summary>
+        /// 是不是「只采样、不改配置」的自检跑法。
+        ///
+        /// 这些入口都会真的建窗口、真的模拟点击，链路末端连着延时落盘 ——
+        /// 跑一次 <c>--measure-settings</c> 就会把用户的 <c>Language: "auto"</c>
+        /// 固化成具体语言，之后改系统语言也不跟随了。
+        /// 用白名单而不是「凡 -- 开头即诊断」：<c>--sw</c> / <c>--no-diag</c> /
+        /// <c>--open-settings</c> 是用户正常用法，那些必须照常保存。
+        /// </summary>
+        private static bool IsDiagnosticRun(string[] args)
+        {
+            string[] diag =
+            {
+                "--selftest", "--measure", "--measure-settings", "--shot", "--live-shot",
+                "--readme-shot", "--menu-shot", "--window-audit", "--theme-probe", "--align",
+                "--tray-menu", "--tray-icon-test", "--hotkey-test", "--latency-test",
+                "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay"
+            };
+            foreach (var a in args)
+            {
+                if (string.IsNullOrEmpty(a)) continue;
+                if (Array.IndexOf(diag, a) >= 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>自检用：取一个 TextBlock 的前景色（拿不到就当透明）。</summary>
+        private static System.Windows.Media.Color SegColor(System.Windows.Controls.TextBlock el)        {
+            if (el == null) return System.Windows.Media.Colors.Transparent;
+            var b = el.Foreground as System.Windows.Media.SolidColorBrush;
+            return b == null ? System.Windows.Media.Colors.Transparent : b.Color;
+        }
+
+        /// <summary>
+        /// 自检用：比对两份 <c>GeometrySnapshot()</c>，返回位移超阈的控件清单。
+        ///
+        /// 只看 x/y 不看 w/h —— 切换语言时文案变了、尺寸跟着变是正常的；
+        /// 真正的毛病是「别人变宽把我挤走了」，那是 x 位移。用容差而不是精确相等：
+        /// WPF 在 1.25/1.5 DPI 下会留下零点几 DIP 的布局舍入差，跟漂移不是一回事。
+        /// </summary>
+        private static string DiffSnapshot(string before, string after, double tol, bool onlyPosition)
+        {
+            var a = ParseSnapshot(before);
+            var b = ParseSnapshot(after);
+            var bad = new StringBuilder();
+            foreach (var kv in a)
+            {
+                double[] bb;
+                if (!b.TryGetValue(kv.Key, out bb)) continue;
+                double dx = Math.Abs(bb[0] - kv.Value[0]);
+                double dy = Math.Abs(bb[1] - kv.Value[1]);
+                if (dx > tol || dy > tol)
+                {
+                    if (bad.Length > 0) bad.Append("; ");
+                    bad.Append(string.Format("{0}(Δx={1:0.0},Δy={2:0.0})", kv.Key, bb[0] - kv.Value[0], bb[1] - kv.Value[1]));
+                }
+                else if (!onlyPosition)
+                {
+                    double dw = Math.Abs(bb[2] - kv.Value[2]);
+                    double dh = Math.Abs(bb[3] - kv.Value[3]);
+                    if (dw > tol || dh > tol)
+                    {
+                        if (bad.Length > 0) bad.Append("; ");
+                        bad.Append(string.Format("{0}(Δw={1:0.0},Δh={2:0.0})", kv.Key, bb[2] - kv.Value[2], bb[3] - kv.Value[3]));
+                    }
+                }
+            }
+            return bad.ToString();
+        }
+
+        /// <summary>自检用：把 <c>name:x,y,w,h;</c> 解析成字典。</summary>
+        private static System.Collections.Generic.Dictionary<string, double[]> ParseSnapshot(string s)
+        {
+            var map = new System.Collections.Generic.Dictionary<string, double[]>();
+            if (string.IsNullOrEmpty(s)) return map;
+            foreach (var part in s.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int c = part.IndexOf(':');
+                if (c <= 0) continue;
+                string name = part.Substring(0, c);
+                var nums = part.Substring(c + 1).Split(',');
+                if (nums.Length < 4) continue;
+                var v = new double[4];
+                bool ok = true;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (!double.TryParse(nums[i], System.Globalization.NumberStyles.Float,
+                                          System.Globalization.CultureInfo.InvariantCulture, out v[i]))
+                    { ok = false; break; }
+                }
+                if (ok) map[name] = v;
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// 两个固定宽子窗（版本与更新 404 / CPU 温度提示 432）的排版断言。
+        ///
+        /// 它们都是「左手按钮 + 右手按钮组」叠在同一个 Grid 单元里，靠 HorizontalAlignment 分开 ——
+        /// 中文宽度刚好，英文长 30~50% 就会静默交叠，而截图只拍主面板，看不见。
+        /// 判据三条：任一可见按钮不出框、任意两个可见按钮的矩形不相交、整窗不高于工作区。
+        /// </summary>
+        private static bool CheckSubWindows(Window owner, double workH, out string detail)
+        {
+            var log = new StringBuilder();
+            bool ok = true;
+
+            Action<Window, string, System.Windows.FrameworkElement[]> inspect = (win, name, btn) =>
+            {
+                win.Show();
+                win.UpdateLayout();
+
+                double limit = win.ActualWidth;
+                var rects = new System.Windows.Rect[btn.Length];
+                for (int i = 0; i < btn.Length; i++)
+                {
+                    var p = btn[i].TranslatePoint(new System.Windows.Point(0, 0), win);
+                    rects[i] = new System.Windows.Rect(p.X, p.Y, btn[i].ActualWidth, btn[i].ActualHeight);
+                    if (!btn[i].IsVisible) continue;
+                    if (rects[i].Right > limit + 0.5 || rects[i].Left < -0.5)
+                    {
+                        ok = false;
+                        log.Append(name).Append("出框:").Append(i).Append(' ');
+                    }
+                }
+
+                for (int i = 0; i < btn.Length; i++)
+                {
+                    if (!btn[i].IsVisible) continue;
+                    for (int j = i + 1; j < btn.Length; j++)
+                    {
+                        if (!btn[j].IsVisible) continue;
+                        var a = rects[i];
+                        var b = rects[j];
+                        bool hit = a.Left < b.Right - 0.5 && b.Left < a.Right - 0.5
+                                && a.Top < b.Bottom - 0.5 && b.Top < a.Bottom - 0.5;
+                        if (hit)
+                        {
+                            ok = false;
+                            log.Append(name).Append("重叠:").Append(i).Append('/').Append(j).Append(' ');
+                        }
+                    }
+                }
+
+                if (win.ActualHeight > workH + 0.5)
+                {
+                    ok = false;
+                    log.Append(name).Append("超出屏幕高:").Append(win.ActualHeight.ToString("0")).Append(' ');
+                }
+
+                log.AppendFormat("{0}={1:0}x{2:0} ", name, win.ActualWidth, win.ActualHeight);
+            };
+
+            AboutWindow ab = null;
+            try
+            {
+                ab = new AboutWindow { Owner = owner };
+                ab.MoveOffscreen();
+                inspect(ab, "版本", ab.ActionButtons());
+            }
+            catch (Exception ex)
+            {
+                ok = false;
+                log.Append("版本窗异常:").Append(ex.GetType().Name).Append(' ');
+            }
+            finally
+            {
+                if (ab != null) { try { ab.Close(); } catch (Exception) { } }
+            }
+
+            // Install 模式正文最长（三段），是最容易把窗口撑高的一种
+            DriverPromptWindow dp = null;
+            try
+            {
+                dp = DriverPromptWindow.CreateForAudit(DriverPromptWindow.Mode.Install);
+                dp.Owner = owner;
+                inspect(dp, "驱动", dp.ActionButtons());
+            }
+            catch (Exception ex)
+            {
+                ok = false;
+                log.Append("驱动窗异常:").Append(ex.GetType().Name).Append(' ');
+            }
+            finally
+            {
+                if (dp != null) { try { dp.Close(); } catch (Exception) { } }
+            }
+
+            detail = log.ToString().Trim();
+            return ok;
         }
 
         /// <summary>
@@ -2309,6 +2703,15 @@ namespace PerfOverlay
                 sb.AppendLine("[信息] 找不到 Shell_TrayWnd，跳过任务栏断言");
             }
 
+            // 右键菜单文案必须跟着语言走。ContextMenu 是独立弹出层，资源查找链和主窗口
+            // 不是同一条 —— 主面板文案全对，不代表它也能解析到语言字典，这里单独量。
+            var menuTexts = ov.MenuTexts();
+            bool menuOk = menuTexts.Length == 3
+                          && Array.IndexOf(menuTexts, L10n.T("L.CtxSettings")) >= 0
+                          && Array.IndexOf(menuTexts, L10n.T("L.CtxHide")) >= 0
+                          && Array.IndexOf(menuTexts, L10n.T("L.CtxExit")) >= 0;
+            check("右键菜单文案随语言（" + L10n.Current + "）", menuOk, string.Join(" / ", menuTexts));
+
             ov.Close();
 
             sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
@@ -2446,6 +2849,7 @@ namespace PerfOverlay
             // 热键注册有系统级副作用，只有值真的变了才去动它
             string oldHotkey = _settings != null ? (_settings.Hotkey ?? "") : "";
             string oldTheme = _settings != null ? (_settings.Theme ?? "") : "";
+            string oldLang = _settings != null ? (_settings.Language ?? "") : "";
             // OffsetX/OffsetY 是浮窗的拖动/贴角状态，面板 Bind 时的克隆里不会更新它；
             // 不带回的话，第二次开关会用 Bind 时的旧偏移覆盖浮窗当前位置，
             // 既让复位判错档位，又会在存盘时把旧偏移写进 settings.json。
@@ -2474,6 +2878,10 @@ namespace PerfOverlay
             // 「菜单没建好 → 主题切了但图标不换」。
             if (!string.Equals(oldTheme, cfg.Theme ?? "", StringComparison.OrdinalIgnoreCase))
                 ApplyTheme(cfg.Theme);
+
+            // 语言：面板自己换过字典了，这里补的是 WinForms 侧那张托盘菜单。
+            if (!string.Equals(oldLang, cfg.Language ?? "", StringComparison.OrdinalIgnoreCase))
+                ApplyLanguage(cfg.Language);
 
             if (!string.Equals(oldHotkey, cfg.Hotkey ?? "", StringComparison.OrdinalIgnoreCase))
                 ApplyHotkeyFromSettings();
@@ -2587,7 +2995,7 @@ namespace PerfOverlay
                 _overlay.Hide();
                 ScheduleHideTrim(1500);
             }
-            if (_tray != null) _miShow.Text = visible ? "隐藏浮窗" : "显示浮窗";
+            if (_tray != null) _miShow.Text = visible ? L10n.T("L.CtxHide") : L10n.T("L.TrayShow");
             SettingsStore.Save(_settings);
         }
 
@@ -2659,6 +3067,28 @@ namespace PerfOverlay
             ApplyTrayIcon(_trayIcon, _trayIconDarkActive, true);
             _tray.Visible = _settings.ShowTrayIcon;
 
+            BuildTrayMenu();
+            _tray.DoubleClick += (s, e) => ShowSettings();
+        }
+
+        /// <summary>
+        /// 构建（或重建）托盘菜单。
+        ///
+        /// 切语言后必须整份重建、而不是只改 Text：菜单项宽度是按「最长文案」量出来的等分值，
+        /// 英文比中文长得多（"Disable start with Windows" vs "取消开机启动"），
+        /// 只换文字会被截断成 "Disable start with Wi…"。同理宽度也要跟着语言重算。
+        /// </summary>
+        private void BuildTrayMenu()
+        {
+            if (_tray == null) return;
+
+            string textHide = L10n.T("L.CtxHide");
+            string textShow = L10n.T("L.TrayShow");
+            string textConsole = L10n.T("L.CtxSettings");
+            string textStartupOn = L10n.T("L.TrayStartupOn");
+            string textStartupOff = L10n.T("L.TrayStartupOff");
+            string textExit = L10n.T("L.CtxExit");
+
             var palette = ThemeManager.MenuPalette.Current();
             var menu = new Forms.ContextMenuStrip
             {
@@ -2675,26 +3105,26 @@ namespace PerfOverlay
                 AutoSize = true
             };
 
-            _miShow = new Forms.ToolStripMenuItem(_settings.OverlayVisible ? "隐藏浮窗" : "显示浮窗");
+            _miShow = new Forms.ToolStripMenuItem(_settings.OverlayVisible ? textHide : textShow);
             _miShow.Click += (s, e) => SetOverlayVisible(!_settings.OverlayVisible);
 
-            var miSettings = new Forms.ToolStripMenuItem("控制面板");
+            var miSettings = new Forms.ToolStripMenuItem(textConsole);
             miSettings.Click += (s, e) => ShowSettings();
 
-            _miStartup = new Forms.ToolStripMenuItem(StartupHelper.IsEnabled ? "取消开机启动" : "开机启动");
+            _miStartup = new Forms.ToolStripMenuItem(StartupHelper.IsEnabled ? textStartupOn : textStartupOff);
             _miStartup.Click += (s, e) =>
             {
                 bool want = !StartupHelper.IsEnabled;
                 if (StartupHelper.Apply(want))
                 {
-                    _miStartup.Text = want ? "取消开机启动" : "开机启动";
+                    _miStartup.Text = want ? textStartupOn : textStartupOff;
                     _settings.StartWithWindows = want;
                     SettingsStore.Save(_settings);
                     if (_settingsWin != null) _settingsWin.Bind(_settings);
                 }
             };
 
-            var miExit = new Forms.ToolStripMenuItem("退出");
+            var miExit = new Forms.ToolStripMenuItem(textExit);
             miExit.Click += (s, e) => ExitApp();
 
             menu.Items.Add(_miShow);
@@ -2717,7 +3147,7 @@ namespace PerfOverlay
 
             int textW = 0;
             // 文案会随状态变长，按最长可能文案定宽，避免切换时菜单宽度跳动
-            foreach (string t in new[] { "隐藏浮窗", "显示浮窗", "控制面板", "取消开机启动", "开机启动", "退出" })
+            foreach (string t in new[] { textHide, textShow, textConsole, textStartupOn, textStartupOff, textExit })
                 textW = Math.Max(textW, Forms.TextRenderer.MeasureText(t, menu.Font).Width);
             int itemW = textW + 28;
             int itemH = Forms.TextRenderer.MeasureText("国", menu.Font).Height + 12;
@@ -2732,15 +3162,22 @@ namespace PerfOverlay
 
             menu.Opening += (s, e) =>
             {
-                _miShow.Text = _settings.OverlayVisible ? "隐藏浮窗" : "显示浮窗";
-                _miStartup.Text = StartupHelper.IsEnabled ? "取消开机启动" : "开机启动";
+                _miShow.Text = _settings.OverlayVisible ? textHide : textShow;
+                _miStartup.Text = StartupHelper.IsEnabled ? textStartupOn : textStartupOff;
             };
             // 圆角靠 Region 裁：WinForms 没有 CornerRadius，只能裁形状 + 自绘 1px 浅蓝边
             menu.Opened += (s, e) => MenuSkin.ApplyRoundedRegion(menu);
 
+            var old = _trayMenu;
             _tray.ContextMenuStrip = menu;
             _trayMenu = menu;
-            _tray.DoubleClick += (s, e) => ShowSettings();
+
+            // 旧菜单要显式释放：WinForms 的 ContextMenuStrip 持有 GDI 句柄，
+            // 切几次语言不释放就是一条句柄泄漏。
+            if (old != null && !ReferenceEquals(old, menu))
+            {
+                try { old.Dispose(); } catch (Exception) { }
+            }
         }
 
         /// <summary>
@@ -2756,6 +3193,19 @@ namespace PerfOverlay
             // 只刷菜单不刷图标，表现就是「设置里切了深色，面板黑了、右下角图标没动」。
             RefreshTrayIcon();
             LogInfo("Theme", "switch to " + effective + "（setting=" + (theme ?? "(null)") + "）");
+        }
+
+        /// <summary>
+        /// 切语言。WPF 侧换字典（面板与浮窗右键菜单一起变），
+        /// WinForms 侧整份重建托盘菜单 —— 它读不到 WPF 的 DynamicResource，
+        /// 而且菜单项宽度是按「最长文案」量出来的等分值，英文比中文长得多，
+        /// 只改 Text 不重算宽度就会被截断成 "Disable start with Wi…"。
+        /// </summary>
+        private void ApplyLanguage(string lang)
+        {
+            string effective = L10n.Apply(lang);
+            try { BuildTrayMenu(); } catch (Exception) { }
+            LogInfo("Lang", "switch to " + effective + "（setting=" + (lang ?? "(null)") + "）");
         }
 
         /// <summary>

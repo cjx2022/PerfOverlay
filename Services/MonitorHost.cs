@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -162,6 +162,28 @@ namespace PerfOverlay.Services
 
         /// <summary>健康状态的补充说明（"自动恢复 3 次仍未成功"之类）。</summary>
         public string FramesHealthNote { get { return _healthNote; } }
+
+        /// <summary>
+        /// 语言切换后重算一次状态文案。
+        /// SetHealth 有「文案没变就不通知」的去重，而切语言时**状态没变、文案语言变了** ——
+        /// 不强制重算，状态行会一直留着一句旧语言，直到下次状态跳变才纠正。
+        ///
+        /// 只处理两个稳态：missing / nopriv。recovering 带着「上一次失败原因」这个上下文，
+        /// 这里还原不出来，索性等它自己走到 ok 或 exhausted（几秒内必然发生）。
+        /// </summary>
+        public void RefreshHealthText()
+        {
+            if (_health == "missing")
+            {
+                _healthNote = "";
+                SetHealth(_health, L10n.T("L.HealthMissing"));
+            }
+            else if (_health == "nopriv")
+            {
+                _healthNote = "";
+                SetHealth(_health, L10n.T("L.HealthNeedAdmin"));
+            }
+        }
 
         /// <summary>本次运行一共自动恢复了几次。</summary>
         public int RecoveryCount { get { return _recoverCount; } }
@@ -883,13 +905,13 @@ namespace PerfOverlay.Services
             if (!Frames.PresentMonFound)
             {
                 _recoveryRequested = false;
-                SetHealth("missing", "缺少 PresentMon.exe（程序目录 tools 下）");
+                SetHealth("missing", L10n.T("L.HealthMissing"));
                 return;
             }
             if (!PrivilegeHelper.CanCaptureFrames)
             {
                 _recoveryRequested = false;
-                SetHealth("nopriv", "帧数采集需要管理员权限");
+                SetHealth("nopriv", L10n.T("L.HealthNeedAdmin"));
                 return;
             }
 
@@ -926,7 +948,7 @@ namespace PerfOverlay.Services
             {
                 if (now - _lastRecoverAt < RecoverBackoffSeconds(_recoverFails))
                 {
-                    SetHealth("recovering", "PresentMon 已退出，等待重试");
+                    SetHealth("recovering", L10n.T("L.HealthPmExited"));
                     return;
                 }
                 RecoverFrames("PresentMon 进程不存在");
@@ -1034,7 +1056,9 @@ namespace PerfOverlay.Services
 
             _lastRecoverAt = now;
             _recoverCount++;
-            SetHealth("recovering", "正在恢复采集…" + (reason.Length > 0 ? "（" + reason + "）" : ""));
+            SetHealth("recovering", reason.Length > 0
+                ? L10n.F("L.HealthRecovering", reason)
+                : L10n.T("L.StRecovering"));
 
             try
             {

@@ -19,6 +19,12 @@ namespace PerfOverlay.Views
     {
         private bool _busy;
 
+        /// <summary>诊断用：底部三个按钮（左：打开 GitHub；右：前往下载 + 检查更新）。</summary>
+        public System.Windows.FrameworkElement[] ActionButtons()
+        {
+            return new System.Windows.FrameworkElement[] { BtnRepo, BtnDownload, BtnCheck };
+        }
+
         public AboutWindow()
         {
             InitializeComponent();
@@ -32,8 +38,8 @@ namespace PerfOverlay.Views
             if (_busy) return;
             _busy = true;
             BtnCheck.IsEnabled = false;
-            BtnCheck.Content = "检查中…";
-            SetStatus("正在查询 GitHub 上的最新版本…", "#FF7189A6", "#FFB9C8DA");
+            BtnCheck.Content = L10n.T("L.Checking");
+            SetStatus(L10n.T("L.CheckingLatest"), "#FF7189A6", "#FFB9C8DA");
             RunCheckAsync();
         }
 
@@ -65,11 +71,11 @@ namespace PerfOverlay.Views
 
             _busy = false;
             BtnCheck.IsEnabled = true;
-            BtnCheck.Content = "重新检查";
+            BtnCheck.Content = L10n.T("L.CheckAgain");
 
             if (r == null)
             {
-                SetStatus("检查失败，请稍后重试", "#FFC0392B", "#FFE08A80");
+                SetStatus(L10n.T("L.CheckFailed"), "#FFC0392B", "#FFE08A80");
                 BtnDownload.Visibility = Visibility.Collapsed;
                 return;
             }
@@ -83,12 +89,12 @@ namespace PerfOverlay.Views
 
             if (r.HasUpdate)
             {
-                SetStatus("发现新版本 v" + r.Latest + "，当前 v" + r.Current, "#FF2C6BF0", "#FF2C6BF0");
+                SetStatus(L10n.F("L.NewVersion", r.Latest, r.Current), "#FF2C6BF0", "#FF2C6BF0");
                 BtnDownload.Visibility = Visibility.Visible;
             }
             else
             {
-                SetStatus("已是最新版本（v" + r.Current + "）", "#FF1F9D55", "#FF5CC98B");
+                SetStatus(L10n.F("L.UpToDate", r.Current), "#FF1F9D55", "#FF5CC98B");
                 BtnDownload.Visibility = Visibility.Collapsed;
             }
         }
