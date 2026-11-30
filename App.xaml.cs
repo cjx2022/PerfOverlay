@@ -1376,6 +1376,17 @@ namespace PerfOverlay
             bool logoOk = logoDrawn && logoClear && logoMidOk;
             if (!logoOk) fails++;
 
+            // 标题文字与右侧版本标签不能重复产品名：
+            // 中文标题是「性能浮窗」，标签带 PerfOverlay 才说得清是什么软件；
+            // 英文标题本身就是 "PerfOverlay"，标签再写一遍就成了「PerfOverlay  PerfOverlay v1.0.2」，
+            // 看着像同一行渲染了两遍。两种语言都要求标签带版本号。
+            var htxt = w.HeaderTexts();
+            bool tagHasVer = htxt[1].IndexOf("v" + Services.UpdateChecker.CurrentVersion,
+                StringComparison.Ordinal) >= 0;
+            bool tagHasName = htxt[1].IndexOf("PerfOverlay", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool tagOk = tagHasVer && (L10n.IsEnglish ? !tagHasName : tagHasName);
+            if (!tagOk) fails++;
+
             // 标题栏 logo 固定用**蓝底**那版，不随主题切近黑底 —— 近黑底压在深色标题栏上
             // 会整块融进背景，只剩一根白线。判据落像素：统计不透明像素里「蓝通道明显高于红通道」
             // 的占比，够不上就是拿错了那套图标（换主题时最容易出的错）。
@@ -1551,6 +1562,8 @@ namespace PerfOverlay
                 titlesOk ? "OK" : "FAIL", titleDetail.Length > 0 ? "　偏离:" + titleDetail.ToString().Trim() : ""));
             sb.AppendLine(string.Format("   标题 logo = {0:0.0} x {1:0.0} DIP / 不压标题 {2} / 与文字同中线 {3} => {4}",
                 logoW, logoH, logoClear ? "OK" : "FAIL", logoMidOk ? "OK" : "FAIL", logoOk ? "OK" : "FAIL"));
+            sb.AppendLine(string.Format("   标题文字  = 「{0}」+「{1}」/ 版本号 {2} / 产品名不重复 {3} => {4}",
+                htxt[0], htxt[1], tagHasVer ? "OK" : "FAIL", tagOk ? "OK" : "FAIL", tagOk ? "OK" : "FAIL"));
             sb.AppendLine(string.Format("   蓝底占比  = {0}%（阈值 25%，不随主题切近黑底）=> {1}",
                 bluePct, logoBlue ? "OK" : "FAIL"));
 

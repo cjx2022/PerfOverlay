@@ -43,7 +43,7 @@ namespace PerfOverlay.Views
             InitializeComponent();
 
             // 标题栏上的产品名后面挂版本号：出问题时一眼知道在跑哪一版
-            TxtProduct.Text = "PerfOverlay v" + UpdateChecker.CurrentVersion;
+            RefreshProductTag();
 
             // logo 要按当前有效主题取深浅两套；构造期 DPI 还不可靠，Loaded 时再校准一次
             ApplyLogo();
@@ -285,6 +285,12 @@ namespace PerfOverlay.Views
         public System.Windows.FrameworkElement[] HeaderLogoRow()
         {
             return new System.Windows.FrameworkElement[] { ImgLogo, TxtTitle };
+        }
+
+        /// <summary>诊断用：标题文字的原文与右侧版本标签的原文，用来验「产品名不重复」。</summary>
+        public string[] HeaderTexts()
+        {
+            return new[] { TxtTitle.Text, TxtProduct.Text };
         }
 
         /// <summary>诊断用：「以管理员身份启动」（未授权时才显示，测量时要临时点亮它）。</summary>
@@ -678,6 +684,20 @@ namespace PerfOverlay.Views
             TxtLangZh.Foreground = Res(en ? "TextHint" : "AccentText");
             TxtLangEn.Foreground = Res(en ? "AccentText" : "TextHint");
             if (BtnLang != null) BtnLang.ToolTip = L10n.T("L.LangSwitchTip");
+            RefreshProductTag();
+        }
+
+        /// <summary>
+        /// 标题右侧的版本标签。
+        /// 中文标题是「性能浮窗」，和产品名 PerfOverlay 不是一回事，所以带上产品名才说得清是什么软件；
+        /// 英文标题本身就是 "PerfOverlay"，再写一遍产品名就成了 "PerfOverlay  PerfOverlay v1.0.2"，
+        /// 视觉上像重复渲染。英文下只留版本号，靠标题已经能认出软件。
+        /// </summary>
+        private void RefreshProductTag()
+        {
+            if (TxtProduct == null) return;
+            string v = "v" + UpdateChecker.CurrentVersion;
+            TxtProduct.Text = L10n.IsEnglish ? v : "PerfOverlay " + v;
         }
 
         // ==================================================================
