@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@main/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay</h1>
@@ -18,7 +18,7 @@
 
 ---
 
-![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@main/docs/screenshot.png)
+![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/screenshot.png)
 
 > Left: control panel. Top right: overlay on a dark background. Bottom right: overlay on a light background.
 
@@ -45,7 +45,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 - **Behavior**: lock position · click-through · start at login · tray icon · reset to the top-right corner
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@main/docs/console-dark.png" width="620" alt="Control panel, dark theme">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/console-dark.png" width="620" alt="Control panel, dark theme">
 </p>
 
 ## How the numbers are computed
