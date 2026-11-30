@@ -9,9 +9,9 @@
 | 项 | 值 |
 |---|---|
 | 包文件 | `_msix/out/PerfOverlay-1.0.2.msix` |
-| 大小 | 675,413 B |
-| sha256 | `b21bc415a68ee3a5e2796bfd00fae6db349bcebfa4705460df84557898efccac` |
-| 包内 exe | `dist/PerfOverlay-1.0.2.exe`（sha256 `e1f5a9383321916226cf716be207bf0f99c9bc620c4c4fa84d0162ca56aa4ee2`） |
+| 大小 | 676,428 B |
+| sha256 | `8e61fe55e082808a8f6c648a6f369abb8ccfa46d999b3861a0c95ba39eeca8d1` |
+| 包内 exe | `dist/PerfOverlay-1.0.2.exe`（sha256 `15d64087ffcb2a50a251f06d335fa50933aae26db9373b2a2a681b7efd24516c`） |
 | Identity | `BillChen.PerfOverlay` / `CN=BillChen` / `1.0.2.0` / x64 |
 | 包内语言声明 | `zh-cn` + `en-us`（同一个包，不按语言拆包） |
 | 最低系统 | Windows 10 1809（10.0.17763.0） |
