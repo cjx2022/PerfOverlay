@@ -47,6 +47,8 @@
     <sys:String x:Key="L.RefreshInterval">Refresh</sys:String>
     <sys:String x:Key="L.Opacity">Opacity</sys:String>
     <sys:String x:Key="L.TextColor">Text color</sys:String>
+    <sys:String x:Key="L.ThresholdTip">An item turns red when it exceeds its limit: CPU ≥80°C · GPU ≥80°C · VRAM ≥90% · RAM ≥90%. Resets when back to normal; unknown values are never flagged.</sys:String>
+    <sys:String x:Key="L.ThresholdWhat">When does it turn red</sys:String>
     <sys:String x:Key="L.ColorWhite">White</sys:String>
     <sys:String x:Key="L.ColorYellow">Yellow</sys:String>
     <sys:String x:Key="L.ColorCyan">Cyan</sys:String>
@@ -54,6 +56,9 @@
     <sys:String x:Key="L.ColorOrange">Orange</sys:String>
     <sys:String x:Key="L.ColorNearBlack">Near black</sys:String>
     <sys:String x:Key="L.Outline">Text outline</sys:String>
+    <sys:String x:Key="L.LayoutRow">Row</sys:String>
+    <sys:String x:Key="L.LayoutCol">Col</sys:String>
+    <sys:String x:Key="L.LayoutTip">Overlay layout: Row = all metrics on one line; Col = one metric per line</sys:String>
     <sys:String x:Key="L.SecBehavior">Behavior</sys:String>
     <sys:String x:Key="L.LockPos">Lock position</sys:String>
     <sys:String x:Key="L.LockPosTip">When on, the overlay stays put and cannot be dragged</sys:String>
@@ -62,6 +67,8 @@
     <sys:String x:Key="L.Startup">Start at login</sys:String>
     <sys:String x:Key="L.StartupTip">For the current user, starts after sign-in</sys:String>
     <sys:String x:Key="L.TrayIcon">Tray icon</sys:String>
+    <sys:String x:Key="L.TrayIconTip">A way back after the overlay is hidden; cannot be off while the overlay is also off</sys:String>
+    <sys:String x:Key="L.KeepOneVisible">Overlay and tray icon cannot both be hidden — the tray icon has been kept</sys:String>
     <sys:String x:Key="L.PosLabel">Position</sys:String>
     <sys:String x:Key="L.PosLeft">Left</sys:String>
     <sys:String x:Key="L.PosCenter">Center</sys:String>

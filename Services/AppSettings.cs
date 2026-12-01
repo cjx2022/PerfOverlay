@@ -79,13 +79,31 @@ namespace PerfOverlay.Services
         [DataMember(Order = 14)] public bool ShowTrayIcon = true;
         [DataMember(Order = 15)] public bool OverlayVisible = true;
 
-        // ---- 位置（相对主显示器工作区右上角的偏移，DIP）----
+        // ---- 位置（相对「当前所在显示器」工作区右上角的偏移，DIP）----
         [DataMember(Order = 16)] public double OffsetX = 0;   // >0 表示距右边距
         [DataMember(Order = 17)] public double OffsetY = 0;
+
+        /// <summary>
+        /// 浮窗所在显示器的设备名（如 "\\.\DISPLAY2"）。空 = 主屏（老配置天然就是这个值）。
+        ///
+        /// 存设备名而不是屏幕序号：插拔显示器后序号会整体错位，昨天记的「2 号屏」
+        /// 今天可能变成另一块。设备名跟着那块屏走，更稳。
+        /// 该屏不在时（拔了）回落主屏 —— 别把浮窗丢到一个不存在的坐标上。
+        /// </summary>
+        [DataMember(Order = 32)] public string MonitorId = "";
 
         [DataMember(Order = 18)] public bool FirstRunDone = false;
 
         // ---- 文字外观 ----
+        /// <summary>
+        /// 浮窗布局：false = 横排（所有指标挤在一行，默认），true = 竖排（每项一行）。
+        ///
+        /// 早先的做法是「行宽超过屏幕就自动折列」，但那是程序替用户做决定：
+        /// 窗口一窄就自己变竖排，用户既不知道为什么变，也没法钉住自己喜欢的形态。
+        /// 现在改成外观卡片里一枚显式按钮，只有用户点它才变。
+        /// </summary>
+        [DataMember(Order = 31)] public bool ColumnLayout = false;
+
         /// <summary>文字颜色 "#RRGGBB"。默认纯白。</summary>
         [DataMember(Order = 19)] public string TextColor = "#FFFFFF";
         /// <summary>是否给文字加描边（关掉后只剩纯色文字）。</summary>
@@ -170,6 +188,10 @@ namespace PerfOverlay.Services
             // 1.0.2 起有语言了。同样补成 auto 并落盘，避免 null / "auto" 两种写法到处判空。
             // 注意空串不能当「用户选择了中文」——它只可能是老配置文件。
             if (string.IsNullOrEmpty(s.Language)) s.Language = L10n.Auto;
+
+            // 1.1.0 起记屏幕。空串的语义就是「主屏」，与老配置的行为一致，不需要额外分支；
+            // 这里只是把 null 归一成空串，省得序列化出一堆 "MonitorId":null。
+            if (s.MonitorId == null) s.MonitorId = "";
 
             return s;
         }

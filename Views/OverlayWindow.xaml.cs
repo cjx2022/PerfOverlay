@@ -23,6 +23,35 @@ namespace PerfOverlay.Views
         private bool _dragging;
         private Point _lastScreenPoint;
 
+        /// <summary>
+        /// 竖排模式由 <c>_settings.ColumnLayout</c> 决定，是**用户在面板上点的**，
+        /// 不再按可用宽度自动折列 —— 自动折列会在窗口一窄时自己变形态，
+        /// 用户既不知道为什么变，也钉不住自己喜欢的样式。
+        /// </summary>
+        private bool ColumnMode { get { return _settings.ColumnLayout; } }
+
+        // ---- 阈值（内置，不做配置 UI）----
+        // 温度 80°C 是常见降频起点；占用 90% 是接近爆显存/换页的位置。
+        // FPS 故意不设：锁 30/40 帧的游戏会让红字常亮，反而失去警示意义。
+        private const double ThresholdTempC = 80.0;
+        private const double ThresholdPercent = 90.0;
+
+        /// <summary>超阈值时的字色。选偏亮的红，在深色桌面与浅色桌面上都能读。</summary>
+        private static readonly Color HotColor = Color.FromRgb(0xFF, 0x6B, 0x6B);
+
+        /// <summary>冻结的共享笔刷：每项每秒都要比对一次，没必要每次 new 一支。</summary>
+        private static readonly Brush HotBrush = MakeFrozen(HotColor);
+
+        /// <summary>诊断用：超阈值字色的 ARGB 字符串。断言与界面同源，免得两边各写一个值。</summary>
+        public static string HotColorArgb { get { return HotColor.ToString(); } }
+
+        private static Brush MakeFrozen(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_TRANSPARENT = 0x00000020;
@@ -47,6 +76,53 @@ namespace PerfOverlay.Views
             CtxMenu.HorizontalOffset = x;
             CtxMenu.VerticalOffset = y;
             CtxMenu.IsOpen = true;
+        }
+
+        /// <summary>
+        /// 诊断用：竖排形态下「标签左缘」与「数值左缘」各自的极值。
+        /// 返回 [标签min, 标签max, 数值min, 数值max]（DIP）。
+        ///
+        /// 竖排唯一的排版诉求就是这两列各自成一条直线。差 0.4 DIP 在截图里根本看不出来，
+        /// 但肉眼能看到的「锯齿」正是这些小差累积出来的，所以必须量、不能看。
+        /// </summary>
+        public double[] ColumnLineSpread()
+        {
+            double lmin = double.MaxValue, lmax = double.MinValue;
+            double vmin = double.MaxValue, vmax = double.MinValue;
+
+            foreach (var kv in _groups)
+            {
+                var g = kv.Value;
+                if (g.Value == null) continue;
+
+                double vx = g.Value.TranslatePoint(new Point(0, 0), this).X;
+                if (vx < vmin) vmin = vx;
+                if (vx > vmax) vmax = vx;
+
+                if (g.Label == null) continue;   // 时间块没有标签，只参与数值列
+                double lx = g.Label.TranslatePoint(new Point(0, 0), this).X;
+                if (lx < lmin) lmin = lx;
+                if (lx > lmax) lmax = lx;
+            }
+
+            if (lmin == double.MaxValue) { lmin = 0; lmax = 0; }
+            if (vmin == double.MaxValue) { vmin = 0; vmax = 0; }
+            return new[] { lmin, lmax, vmin, vmax };
+        }
+
+        /// <summary>诊断用：当前是不是竖排。</summary>
+        public bool IsColumnLayout { get { return ColumnMode; } }
+
+        /// <summary>
+        /// 诊断用：某项数值的字色（ARGB）。阈值变色只能靠取色定案 ——
+        /// #FF6B6B 与纯白在深色壁纸的截图里都可能被看成「偏亮」，肉眼分辨不了。
+        /// </summary>
+        public string ValueFillOf(string key)
+        {
+            GroupUi g;
+            if (!_groups.TryGetValue(key, out g) || g.Value == null) return "";
+            var b = g.Value.Fill as SolidColorBrush;
+            return b == null ? "" : b.Color.ToString();
         }
 
         /// <summary>
@@ -88,6 +164,10 @@ namespace PerfOverlay.Views
             // 宽度在 BuildGroups 里按实测文字算定，这里只需定位
             Loaded += (s, e) => { UpdateLayout(); Reposition(); };
             SizeChanged += (s, e) => Reposition();
+
+            // 跨到 DPI 不同的屏时 WPF 会换缩放，而工作区/屏幕矩形的换算依赖当前 DPI。
+            // 不重算就会按旧 DPI 的比例落位，在 144 DPI 那块屏上会偏出十几像素。
+            DpiChanged += (s, e) => { UpdateLayout(); Reposition(); };
 
             // 窗口关掉就停掉层级守护：定时器跨窗口存活，句柄失效后再 SetWindowPos
             // 只是白费调用，还会让探针的 ReassertCount 继续涨、误导断言。
@@ -189,13 +269,22 @@ namespace PerfOverlay.Views
             RowsHost.Children.Clear();
             _groups.Clear();
 
+            bool column = ColumnMode;
+            // 形态跟着设置走：横排 = 一整行，竖排 = 每项占一行。
+            RowsHost.Orientation = column ? Orientation.Vertical : Orientation.Horizontal;
+
             double fs = _settings.FontSizeMain;
-            // 标签与数值的间隙：0.34 偏松（"FPS   60" 中间能塞进两个字），收到 0.22
-            double labelGap = Math.Round(fs * 0.22);
+            // 标签与数值的间隙：0.34 偏松（"FPS   60" 中间能塞进两个字），先收到 0.22；
+            // 换字体后字宽整体变大，0.22 仍显松，v1.1.0 再减半到 0.11。
+            double labelGap = Math.Round(fs * 0.11);
             // 组间距：早先设 0，靠数值控件的定宽余量当间隙，5 项时看着够用；
             // 加到 8 项后时间（"21:45" 几乎填满自己的格子）与 FPS 会贴在一起读成一串。
             // 改成显式 0.28 字高（M 号 = 5 DIP）：给出稳定的呼吸感，又不至于把整行拉长。
-            double groupGap = Math.Round(fs * 0.28);
+            // 换字体后同样偏松，v1.1.0 减半到 0.14（M 号 = 3 DIP）。
+            double groupGap = Math.Round(fs * 0.14);
+            // 竖排的行距：groupGap 是横向呼吸，3 DIP 在纵向只够贴边。
+            // 行高约 1.2 字高，行间给到 0.42 字高才分得开，又不至于散成一堆孤立数字。
+            double rowGap = Math.Round(fs * 0.42);
 
             // 颜色与描边：描边关掉时 strokeW=0，宽度和绘制都不再预留外扩空间
             Color textColor = ParseColor(_settings.TextColor);
@@ -229,22 +318,50 @@ namespace PerfOverlay.Views
             if (_settings.ShowGpuTemp) items.Add(new[] { "gt", "GT", "100°" });
 
             bool clockShown = _settings.ShowClock;
+
+            // 先算出每项自己的标签宽 / 数值宽
+            double[] labelWs = new double[items.Count];
+            double[] cellWs = new double[items.Count];
             for (int i = 0; i < items.Count; i++)
             {
-                // 后面还跟着时间块时，最后一项也要留组间距，否则竖条会贴到数值上
+                labelWs[i] = Math.Ceiling(TextWidth(items[i][1], fs, FontWeights.Normal)) + strokeW;
+                cellWs[i] = Math.Ceiling(TextWidth(items[i][2], fs, FontWeights.SemiBold)) + strokeW;
+                if (cellWs[i] < valueW * 0.7) cellWs[i] = valueW * 0.7;   // 太窄的格子读起来像漏字
+            }
+
+            // 竖排时把格子统一到最宽的那一档：各用各的宽度竖着堆，标签（"FPS" 与 "low(1%)"
+            // 差一大截）左边缘不齐，数值的右边缘也跟着歪，整块看着像锯齿。
+            // 横排看不出来，竖排一眼就乱。统一后数值列能连成一条直线。
+            if (column && items.Count > 0)
+            {
+                double lw = 0, cw = 0;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (labelWs[i] > lw) lw = labelWs[i];
+                    if (cellWs[i] > cw) cw = cellWs[i];
+                }
+                for (int i = 0; i < items.Count; i++) { labelWs[i] = lw; cellWs[i] = cw; }
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                // 后面还跟着时间块时，最后一项也要留间距，否则时间块会贴到数值上
                 bool isLast = i == items.Count - 1 && !clockShown;
-                double labelW = Math.Ceiling(TextWidth(items[i][1], fs, FontWeights.Normal)) + strokeW;
-                double cellW = Math.Ceiling(TextWidth(items[i][2], fs, FontWeights.SemiBold)) + strokeW;
-                if (cellW < valueW * 0.8) cellW = valueW * 0.8;   // 太窄的格子读起来像漏字
-                AddGroup(items[i][0], items[i][1], fs, labelW, cellW,
-                         labelGap, isLast ? 0 : groupGap, strokeW,
-                         labelBrush, valueBrush, outlineBrush);
+                AddGroup(items[i][0], items[i][1], fs, labelWs[i], cellWs[i],
+                         labelGap, isLast ? 0 : (column ? rowGap : groupGap), strokeW,
+                         labelBrush, valueBrush, outlineBrush, column);
             }
 
             if (clockShown)
             {
                 double clockW = Math.Ceiling(TextWidth("88:88", fs, FontWeights.SemiBold)) + strokeW;
-                AddClockGroup(fs, clockW, groupGap, strokeW, valueBrush, outlineBrush, labelBrush);
+                if (column && cellWs.Length > 0 && cellWs[0] > clockW) clockW = cellWs[0];
+
+                // 时间没有标签，但竖排下要让数值列对齐，前面得垫出标签列那份宽度
+                double labelCol = column && items.Count > 0 ? labelWs[0] + labelGap : 0;
+
+                AddClockGroup(fs, clockW, groupGap, strokeW, valueBrush, outlineBrush, labelBrush,
+                              column, rowGap, labelCol);
             }
         }
 
@@ -254,8 +371,52 @@ namespace PerfOverlay.Views
         /// 宽窄还受字体影响；1.5 DIP 的矩形在三档字号下都是同一根细线。
         /// </summary>
         private void AddClockGroup(double fs, double cellW, double gapBefore, double strokeW,
-                                   Brush valueBrush, Brush outlineBrush, Brush barBrush)
+                                   Brush valueBrush, Brush outlineBrush, Brush barBrush,
+                                   bool column, double rowGap, double labelCol)
         {
+            // 竖排：竖条在纵向堆叠里没有分隔意义，换成一条横线；
+            // 时间值前面垫一段「标签列等宽」的空位，让它跟上面的数值列对齐成一条线。
+            if (column)
+            {
+                var stack = new StackPanel { Orientation = Orientation.Vertical };
+
+                stack.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = barBrush,
+                    Opacity = 0.5,
+                    Margin = new Thickness(0, Math.Round(rowGap * 0.7), 0, Math.Round(rowGap * 0.8))
+                });
+
+                var line = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                line.Children.Add(new Border { Width = Math.Round(labelCol) });
+
+                var tv = new OutlineText
+                {
+                    Text = "N/A",
+                    FontSize = fs,
+                    FontWeight = FontWeights.SemiBold,
+                    Fill = valueBrush,
+                    Outline = outlineBrush,
+                    OutlineWidth = strokeW,
+                    TextAlignment = TextAlignment.Left,
+                    Width = cellW,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 0, 2),
+                    IsHitTestVisible = false
+                };
+                line.Children.Add(tv);
+                stack.Children.Add(line);
+
+                RowsHost.Children.Add(stack);
+                _groups["time"] = new GroupUi { Root = stack, Label = null, Value = tv, BaseFill = valueBrush };
+                return;
+            }
+
             var root = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -297,7 +458,7 @@ namespace PerfOverlay.Views
             root.Children.Add(val);
             RowsHost.Children.Add(root);
 
-            _groups["time"] = new GroupUi { Root = root, Label = null, Value = val };
+            _groups["time"] = new GroupUi { Root = root, Label = null, Value = val, BaseFill = valueBrush };
         }
 
         private static double StrokeWidth(double fs)
@@ -354,12 +515,16 @@ namespace PerfOverlay.Views
 
         private void AddGroup(string key, string label, double fs,
                               double labelW, double valueW, double labelGap, double groupGap,
-                              double strokeW, Brush labelBrush, Brush valueBrush, Brush outlineBrush)
+                              double strokeW, Brush labelBrush, Brush valueBrush, Brush outlineBrush,
+                              bool column)
         {
             var root = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, groupGap, 0),
+                // 间距方向必须跟着排列方向走：横排的间隙在右边，竖排的要换到底边。
+                // 只写一边，另一形态就变成「全都挤在一起」。
+                Margin = column ? new Thickness(0, 0, 0, groupGap)
+                                : new Thickness(0, 0, groupGap, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
 
@@ -399,7 +564,7 @@ namespace PerfOverlay.Views
             root.Children.Add(val);
             RowsHost.Children.Add(root);
 
-            _groups[key] = new GroupUi { Root = root, Label = lbl, Value = val };
+            _groups[key] = new GroupUi { Root = root, Label = lbl, Value = val, BaseFill = valueBrush };
         }
 
         // ==================================================================
@@ -499,6 +664,47 @@ namespace PerfOverlay.Views
             return ((int)Math.Round(v)).ToString() + "%";
         }
 
+        /// <summary>
+        /// 是否越过内置阈值。只认带数字的显示值：
+        /// 温度 ≥80℃、显存/内存 ≥90%。
+        ///
+        /// FPS 与帧时**故意不设阈值** —— 锁 30/40 帧的游戏会让红字常亮，
+        /// 常亮等于没有警示作用，还让人以为程序坏了。
+        /// </summary>
+        private static bool IsHot(string key, string text)
+        {
+            double v;
+            if (!TryParseLeadingNumber(text, out v)) return false;
+
+            switch (key)
+            {
+                case "ct":
+                case "gt":
+                    return v >= ThresholdTempC;
+                case "mem":
+                case "vram":
+                    return v >= ThresholdPercent;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>从 "82°" / "93%" 这类显示值里取出开头那段数字；取不到返回 false。</summary>
+        private static bool TryParseLeadingNumber(string text, out double value)
+        {
+            value = 0;
+            if (string.IsNullOrEmpty(text)) return false;
+
+            int end = 0;
+            while (end < text.Length && (char.IsDigit(text[end]) || text[end] == '.')) end++;
+            if (end == 0) return false;
+
+            return double.TryParse(text.Substring(0, end),
+                                   System.Globalization.NumberStyles.Float,
+                                   System.Globalization.CultureInfo.InvariantCulture,
+                                   out value);
+        }
+
         private void Set(string key, string text, string tooltip)
         {
             Set(key, text, tooltip, "N/A");
@@ -522,9 +728,13 @@ namespace PerfOverlay.Views
             double op = string.IsNullOrEmpty(text) ? 0.62 : 1.0;
             if (Math.Abs(g.Value.Opacity - op) > 0.001) g.Value.Opacity = op;
 
+            // 阈值变色：只有真读到值才判。占位符（N/A / --）里没有数字，
+            // 解析失败一律不变红 —— 否则「读不到温度」会被当成「温度超标」。
+            Brush want = (!string.IsNullOrEmpty(text) && IsHot(key, text)) ? HotBrush : g.BaseFill;
+            if (!ReferenceEquals(g.Value.Fill, want)) g.Value.Fill = want;
+
             // 显示值没变就不用管 tooltip（它同源，晚一拍更新无感）
             if (!changed) return;
-
             var curTip = g.Value.ToolTip as string;
             bool tipEmpty = string.IsNullOrEmpty(tooltip);
             if (tipEmpty ? curTip == null : string.Equals(curTip, tooltip, StringComparison.Ordinal)) return;
@@ -681,6 +891,87 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
+        /// 浮窗该落在哪块屏：优先配置里记住的设备名，找不到（拔了/换了接口）就回落主屏。
+        /// 返回 null 表示连屏幕枚举都失败了，调用方走 SystemParameters 兜底。
+        /// </summary>
+        private System.Windows.Forms.Screen ResolveScreen()
+        {
+            try
+            {
+                string want = _settings.MonitorId;
+                if (!string.IsNullOrEmpty(want))
+                {
+                    foreach (var sc in System.Windows.Forms.Screen.AllScreens)
+                    {
+                        if (string.Equals(sc.DeviceName, want, StringComparison.OrdinalIgnoreCase))
+                            return sc;
+                    }
+                }
+                return System.Windows.Forms.Screen.PrimaryScreen;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>
+        /// 窗口此刻压在哪块屏上（按与窗口矩形交集最大的一块算）。
+        /// 拖动结束记屏幕用它 —— 只看「左上角落在哪」会在两个屏的交界处判错。
+        /// </summary>
+        private System.Windows.Forms.Screen ScreenUnderWindow()
+        {
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
+                double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+
+                double w = ActualWidth > 0 ? ActualWidth : 200;
+                double left = double.IsNaN(Left) ? 0 : Left;
+                double top = double.IsNaN(Top) ? 0 : Top;
+
+                // Screen 用的是物理像素，窗口坐标是 DIP，先换算再判交集
+                var rect = new System.Drawing.Rectangle(
+                    (int)Math.Round(left * sx), (int)Math.Round(top * sy),
+                    (int)Math.Round(w * sx), (int)Math.Round(WindowHeight() * sy));
+
+                System.Windows.Forms.Screen best = null;
+                long bestArea = -1;
+                foreach (var sc in System.Windows.Forms.Screen.AllScreens)
+                {
+                    var r = System.Drawing.Rectangle.Intersect(rect, sc.Bounds);
+                    long area = (long)r.Width * r.Height;
+                    if (area > bestArea) { bestArea = area; best = sc; }
+                }
+                return best ?? ResolveScreen();
+            }
+            catch (Exception) { return ResolveScreen(); }
+        }
+
+        /// <summary>
+        /// 全部显示器拼成的虚拟桌面（DIP，含任务栏）。
+        /// 拖动时用它当边界：单块屏当边界会让窗口在跨屏那一刻「跳」一下 ——
+        /// 一旦跨过去，另一块屏的边界只允许留 40 DIP 在屏内，窗口会被拽回去一大截。
+        /// </summary>
+        private void GetVirtualScreenDip(out double left, out double top, out double right, out double bottom)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
+            double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+
+            try
+            {
+                var r = System.Windows.Forms.SystemInformation.VirtualScreen;
+                left = r.Left / sx;
+                top = r.Top / sy;
+                right = r.Right / sx;
+                bottom = r.Bottom / sy;
+                return;
+            }
+            catch (Exception) { }
+
+            GetScreenDip(out left, out top, out right, out bottom);
+        }
+
+        /// <summary>
         /// 主显示器工作区，换算成 WPF 的 DIP。
         /// 用 WinForms 的 WorkingArea（物理像素、已排除任务栏）——
         /// WPF 的 SystemParameters.WorkArea 在「任务栏停靠在顶部/侧边」或
@@ -695,12 +986,16 @@ namespace PerfOverlay.Views
 
             try
             {
-                var r = System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
-                left = r.Left / sx;
-                top = r.Top / sy;
-                right = r.Right / sx;
-                bottom = r.Bottom / sy;
-                return;
+                var sc = ResolveScreen();
+                if (sc != null)
+                {
+                    var r = sc.WorkingArea;
+                    left = r.Left / sx;
+                    top = r.Top / sy;
+                    right = r.Right / sx;
+                    bottom = r.Bottom / sy;
+                    return;
+                }
             }
             catch (Exception) { }
 
@@ -720,12 +1015,16 @@ namespace PerfOverlay.Views
 
             try
             {
-                var r = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                left = r.Left / sx;
-                top = r.Top / sy;
-                right = r.Right / sx;
-                bottom = r.Bottom / sy;
-                return;
+                var sc = ResolveScreen();
+                if (sc != null)
+                {
+                    var r = sc.Bounds;
+                    left = r.Left / sx;
+                    top = r.Top / sy;
+                    right = r.Right / sx;
+                    bottom = r.Bottom / sy;
+                    return;
+                }
             }
             catch (Exception) { }
 
@@ -768,10 +1067,11 @@ namespace PerfOverlay.Views
             double left = Left + dx;
             double top = Top + dy;
 
-            // 拖拽边界按整块屏幕算：任务栏那块是允许落脚的（这是 1.0.1 最大的方向错误，
-            // 夹到工作区里等于禁止用户把浮窗放到自己想去的位置）。
+            // 拖拽边界按**整个虚拟桌面**算，不按单块屏：
+            // 单块屏当边界，跨屏那一刻另一块屏只允许留 40 DIP 在屏内，窗口会被拽回去一大截，
+            // 表现就是「拖到第二块屏时跳一下」。任务栏那块仍然允许落脚。
             double sl, st, sr, sb;
-            GetScreenDip(out sl, out st, out sr, out sb);
+            GetVirtualScreenDip(out sl, out st, out sr, out sb);
             ClampToScreen(ref left, ref top,
                 ActualWidth > 0 ? ActualWidth : 200, WindowHeight(), sl, st, sr, sb);
 
@@ -786,6 +1086,11 @@ namespace PerfOverlay.Views
             _dragging = false;
             ReleaseMouseCapture();
             e.Handled = true;
+
+            // 先记下窗口现在压在哪块屏，再用那块屏的工作区反算偏移 ——
+            // 顺序反了就会拿旧屏的坐标去编码新屏的位置，下次启动直接跳到别处。
+            var sc = ScreenUnderWindow();
+            if (sc != null) _settings.MonitorId = sc.DeviceName;
 
             double wl, wt, wr, wb;
             GetWorkAreaDip(out wl, out wt, out wr, out wb);
@@ -827,6 +1132,8 @@ namespace PerfOverlay.Views
             public StackPanel Root;
             public OutlineText Label;
             public OutlineText Value;
+            /// <summary>该项的常规字色。阈值变色是「临时覆盖」，回落时要还原成这支笔刷。</summary>
+            public Brush BaseFill;
         }
     }
 

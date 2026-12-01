@@ -21,6 +21,12 @@ namespace PerfOverlay.Views
         /// <summary>面板开着时每秒刷新一次采集状态：恢复过程是动态的，静态文字等于没提示。</summary>
         private DispatcherTimer _statusTimer;
 
+        /// <summary>
+        /// 横/竖排按钮的当前形态。按钮的两段文字是靠颜色表达的（当前 = 强调色），
+        /// 控件本身没有「选中」这个概念，所以状态存在这里，Bind / Collect 都读它。
+        /// </summary>
+        private bool _layoutColumn;
+
         // 状态点三色。缓存成静态画刷：每秒 new 一个 SolidColorBrush 是白扔 GC。
         private static readonly Brush StatusOk = Frozen(Color.FromRgb(0x2C, 0xBF, 0x6E));
         private static readonly Brush StatusWarn = Frozen(Color.FromRgb(0xF5, 0xA6, 0x23));
@@ -281,6 +287,23 @@ namespace PerfOverlay.Views
             return L10n.Current;
         }
 
+        /// <summary>诊断用：横/竖排按钮的两段文字（字色互换 = 当前形态的表达方式）。</summary>
+        public System.Windows.Controls.TextBlock[] LayoutSegments()
+        {
+            return new System.Windows.Controls.TextBlock[] { TxtLayoutRow, TxtLayoutCol };
+        }
+
+        /// <summary>
+        /// 诊断用：走真实点击链路切一次横/竖排，返回切换后的形态。
+        /// 必须点真控件 —— 直接改字段测不出「按钮有没有接线」。
+        /// </summary>
+        public bool ToggleLayoutForAudit()
+        {
+            OnLayoutClick(BtnLayout, new RoutedEventArgs());
+            UpdateLayout();
+            return _layoutColumn;
+        }
+
         /// <summary>诊断用：标题栏左侧 logo 与它右边的标题文字，用来验「画出来了且没压字」。</summary>
         public System.Windows.FrameworkElement[] HeaderLogoRow()
         {
@@ -312,6 +335,15 @@ namespace PerfOverlay.Views
         public System.Windows.FrameworkElement[] ThemeSegments()
         {
             return new System.Windows.FrameworkElement[] { SegThemeLight, SegThemeDark, SegThemeAuto };
+        }
+
+        /// <summary>
+        /// 诊断用：外观卡片最后一行 —— 描边开关 + 横/竖排按钮。
+        /// 按钮是贴右的新控件，最容易在英文下顶出卡片内右界，或与开关文字压在一起。
+        /// </summary>
+        public System.Windows.FrameworkElement[] OutlineRow()
+        {
+            return new System.Windows.FrameworkElement[] { ChkOutline, BtnLayout };
         }
 
         /// <summary>
@@ -379,6 +411,8 @@ namespace PerfOverlay.Views
             SelectColor(_s.TextColor);
             ChkOutline.IsChecked = _s.ShowOutline;
 
+            _layoutColumn = _s.ColumnLayout;
+
 
             ChkLock.IsChecked = _s.LockPosition;
             ChkThrough.IsChecked = _s.ClickThrough;
@@ -392,6 +426,7 @@ namespace PerfOverlay.Views
             _loading = false;
             RefreshPrivilegeUi();
             RefreshLangUi();
+            RefreshLayoutUi();
         }
 
         /// <summary>
@@ -599,6 +634,7 @@ namespace PerfOverlay.Views
 
             _s.Opacity = SldOpacity.Value;
             _s.ShowOutline = ChkOutline.IsChecked == true;
+            _s.ColumnLayout = _layoutColumn;
 
             var picked = CheckedColor();
             if (picked != null) _s.TextColor = picked;
@@ -685,6 +721,33 @@ namespace PerfOverlay.Views
             TxtLangEn.Foreground = Res(en ? "AccentText" : "TextHint");
             if (BtnLang != null) BtnLang.ToolTip = L10n.T("L.LangSwitchTip");
             RefreshProductTag();
+        }
+
+        /// <summary>
+        /// 横排 / 竖排一键切换。当前形态用强调色标出来，另一半用 hint 色 ——
+        /// 与底栏「中 / Eng」同一套表达，不用读文字也知道自己现在在哪一档。
+        /// </summary>
+        private void OnLayoutClick(object sender, RoutedEventArgs e)
+        {
+            _layoutColumn = !_layoutColumn;
+            RefreshLayoutUi();
+            Emit();
+        }
+
+        /// <summary>
+        /// 刷新按钮两段文字的字色与提示语。
+        ///
+        /// 语言切换后也要重跑：Button 的 ToolTip 走的是 L10n.T 而不是 DynamicResource，
+        /// 不刷新就会一直挂着切换前那句。字色同理 —— 它表达的是「当前形态」，
+        /// 与语言无关，所以两个入口都必须调这一处。
+        /// 按钮宽度由 XAML 的 MinWidth 定死（中英两版内容都塞得下），切换语言时不动。
+        /// </summary>
+        private void RefreshLayoutUi()
+        {
+            if (TxtLayoutRow == null || TxtLayoutCol == null) return;
+            TxtLayoutRow.Foreground = Res(_layoutColumn ? "TextHint" : "AccentText");
+            TxtLayoutCol.Foreground = Res(_layoutColumn ? "AccentText" : "TextHint");
+            if (BtnLayout != null) BtnLayout.ToolTip = L10n.T("L.LayoutTip");
         }
 
         /// <summary>

@@ -47,13 +47,18 @@
     <sys:String x:Key="L.RefreshInterval">刷新间隔</sys:String>
     <sys:String x:Key="L.Opacity">不透明度</sys:String>
     <sys:String x:Key="L.TextColor">文字颜色</sys:String>
+    <sys:String x:Key="L.ThresholdTip">超阈值时该项文字转红：CPU ≥80°C · GPU ≥80°C · 显存 ≥90% · 内存 ≥90%。回到阈值内自动恢复；读不到数值时不判定。</sys:String>
+    <sys:String x:Key="L.ThresholdWhat">什么时候变红</sys:String>
     <sys:String x:Key="L.ColorWhite">白</sys:String>
     <sys:String x:Key="L.ColorYellow">黄</sys:String>
     <sys:String x:Key="L.ColorCyan">青</sys:String>
     <sys:String x:Key="L.ColorGreen">绿</sys:String>
     <sys:String x:Key="L.ColorOrange">橙</sys:String>
     <sys:String x:Key="L.ColorNearBlack">近黑</sys:String>
-    <sys:String x:Key="L.Outline">文字描边（关掉只剩纯色文字）</sys:String>
+    <sys:String x:Key="L.Outline">文字描边</sys:String>
+    <sys:String x:Key="L.LayoutRow">横排</sys:String>
+    <sys:String x:Key="L.LayoutCol">竖排</sys:String>
+    <sys:String x:Key="L.LayoutTip">浮窗布局：横排 = 所有指标挤在一行；竖排 = 每项各占一行</sys:String>
     <sys:String x:Key="L.SecBehavior">行为</sys:String>
     <sys:String x:Key="L.LockPos">锁定位置</sys:String>
     <sys:String x:Key="L.LockPosTip">勾选后浮窗固定，不能拖动</sys:String>
@@ -62,6 +67,8 @@
     <sys:String x:Key="L.Startup">开机自动启动</sys:String>
     <sys:String x:Key="L.StartupTip">当前用户，登录后自动启动</sys:String>
     <sys:String x:Key="L.TrayIcon">显示托盘图标</sys:String>
+    <sys:String x:Key="L.TrayIconTip">关掉浮窗后还能从托盘找回；与浮窗不能同时关闭</sys:String>
+    <sys:String x:Key="L.KeepOneVisible">浮窗和托盘图标不能同时关闭，已为你保留托盘图标</sys:String>
     <sys:String x:Key="L.PosLabel">浮窗位置</sys:String>
     <sys:String x:Key="L.PosLeft">左上</sys:String>
     <sys:String x:Key="L.PosCenter">中上</sys:String>

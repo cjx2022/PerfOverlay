@@ -469,6 +469,16 @@ namespace PerfOverlay
             _settings = SettingsStore.Load();
             if (!_settings.FirstRunDone) _settings.FirstRunDone = true;
 
+            // 老配置或手工改过的 settings.json 可能让浮窗与托盘同时为 false ——
+            // 那样进程还在跑、采集还在继续，屏幕上却没有任何可点的入口，只能去任务管理器结束。
+            // 启动时先纠正一次并落盘，别等用户发现「东西不见了」。
+            if (!_settings.OverlayVisible && !_settings.ShowTrayIcon)
+            {
+                _settings.ShowTrayIcon = true;
+                SettingsStore.Save(_settings);
+                LogInfo("Visible", "配置里浮窗与托盘同时关闭，启动时强制打开托盘");
+            }
+
             // 主题必须在建任何窗口之前应用：窗口 XAML 里的颜色全是 DynamicResource，
             // 先有字典再建窗口，第一帧就是正确配色；反过来会先闪一帧浅色再变色。
             ThemeManager.Apply(_settings.Theme);
@@ -1099,6 +1109,27 @@ namespace PerfOverlay
             bool themeOk = themeSameRow && themeFits && themeInside;
             if (!themeOk) fails++;
 
+            // 描边开关 + 横/竖排按钮：按钮是贴右的，三件事都可能悄悄坏掉 ——
+            //   1) 顶出卡片内右界（英文 "Text outline" 更长，挤压的是同一行）；
+            //   2) 与开关文字压在一起（间距被吃掉，看起来像两个控件粘成一团）；
+            //   3) 与开关不同中线（两个控件高度不同，垂直居中对齐时会差半个字号）。
+            var outlineRow = w.OutlineRow();
+            var outlineSwitch = outlineRow[0];
+            var layoutBtn = outlineRow[1];
+            var swPos = outlineSwitch.TranslatePoint(new System.Windows.Point(0, 0), w);
+            var btnPos = layoutBtn.TranslatePoint(new System.Windows.Point(0, 0), w);
+
+            double outlineSwRight = swPos.X + outlineSwitch.ActualWidth;
+            double layoutBtnRight = btnPos.X + layoutBtn.ActualWidth;
+            double outlineGapDip = btnPos.X - outlineSwRight;
+
+            bool btnInside = layoutBtnRight <= appearanceRight + 0.5;
+            bool btnClear = outlineGapDip >= 4.0;
+            bool btnCentered = Math.Abs((swPos.Y + outlineSwitch.ActualHeight / 2.0)
+                                      - (btnPos.Y + layoutBtn.ActualHeight / 2.0)) <= 0.5;
+            bool outlineRowOk = btnInside && btnClear && btnCentered;
+            if (!outlineRowOk) fails++;
+
             // 通用检查（不只盯复位按钮）：任何一个按钮都不许被压窄，也不许越出内容区右边界。
             // 底栏并进右下卡片后，一行里并排两个按钮，最容易在这里悄悄压掉内边距。
             // 容差 1 DIP：1.25 DPI 下 UseLayoutRounding 的量化步长是 0.8 DIP，
@@ -1192,6 +1223,24 @@ namespace PerfOverlay
             if (!backTextOk) fails++;
             sb.AppendLine(string.Format("   切回后文案 = {0} => {1}",
                 L10n.T("L.Done"), backTextOk ? "OK" : "FAIL"));
+
+            // ---- 横/竖排按钮 ----
+            // 与语言按钮同一套口径：点两次要能回去，字色要表示「当前在哪一档」。
+            // 只检查字段是不够的 —— 按钮没接线、或者只改了颜色没改状态，表现得都像「没反应」。
+            var laySegs = w.LayoutSegments();
+            var layBefore = new[] { SegColor(laySegs[0]), SegColor(laySegs[1]) };
+            bool layToColumn = w.ToggleLayoutForAudit();
+            var layAfter = new[] { SegColor(laySegs[0]), SegColor(laySegs[1]) };
+            bool layBackState = w.ToggleLayoutForAudit();
+
+            bool layToggled = layToColumn && !layBackState;
+            bool layColors = layBefore[0] != layBefore[1]
+                          && layBefore[0] == layAfter[1]
+                          && layBefore[1] == layAfter[0];
+            bool layOk = layToggled && layColors;
+            if (!layOk) fails++;
+            sb.AppendLine(string.Format("   横竖按钮  = 横→竖→横 状态 {0} ／ 字色互换 {1} => {2}",
+                layToggled ? "OK" : "FAIL", layColors ? "是" : "否", layOk ? "OK" : "FAIL"));
 
             // ---- 切换语言不许有可见位移 ----
             // 「点一下语言按钮，整排按钮往右挪了 20 DIP」这种问题截图看不出来，
@@ -1500,6 +1549,9 @@ namespace PerfOverlay
             sb.AppendLine(string.Format("   主题三档  = 同行 {0} / 未被压窄 {1} / 不越右界 {2}（右端 {3:0.0} ≤ {4:0.0}）=> {5}",
                 themeSameRow ? "OK" : "FAIL", themeFits ? "OK" : "FAIL", themeInside ? "OK" : "FAIL",
                 themeRightEdge, appearanceRight, themeOk ? "OK" : "FAIL" + themeDetail));
+            sb.AppendLine(string.Format("   横竖按钮  = 卡内 {0} / 与开关间距 {1:0.0} DIP / 同中线 {2}（右端 {3:0.0} ≤ {4:0.0}）=> {5}",
+                btnInside ? "OK" : "FAIL", outlineGapDip, btnCentered ? "OK" : "FAIL",
+                layoutBtnRight, appearanceRight, outlineRowOk ? "OK" : "FAIL"));
             sb.AppendLine(string.Format("   显示项目两列 = 左列对齐 {0} / 右列对齐 {1} / 同行顶对齐 {2} / 行距一致 {3}({4}) / 列间 {5:0.0} DIP / 文字够 {6} => {7}",
                 colA ? "OK" : "FAIL", colB ? "OK" : "FAIL", rowsTied ? "OK" : "FAIL",
                 rowsEven ? "OK" : "FAIL", gapDetail,
@@ -2511,6 +2563,132 @@ namespace PerfOverlay
                 sb.AppendLine();
 
                 ov.Close();
+
+                // ---- 竖排（面板上那枚横/竖按钮切过去的一档）----
+                // 三件事只能靠数值定案：
+                //   1) 竖排后窗口不该比横排更宽（格子统一到最宽档后有可能反而变宽）；
+                //   2) 标签列、数值列各自要成一条直线，锯齿在截图里看不出来；
+                //   3) 行数要等于组数，否则说明只换了 Orientation 而没真的「一项一行」。
+                s.ColumnLayout = true;
+                var cv = new OverlayWindow();
+                cv.ApplySettings(s, true);
+                cv.Opacity = 0;
+                cv.Show();
+                cv.UpdateLayout();
+
+                double colW = cv.ActualWidth;
+                double colRight = 0;
+                int colRows = cv.RowsHost.Children.Count;
+                foreach (var child in cv.RowsHost.Children)
+                {
+                    var fe = child as FrameworkElement;
+                    if (fe == null) continue;
+                    var p = fe.TranslatePoint(new System.Windows.Point(0, 0), cv);
+                    double right = p.X + fe.ActualWidth;
+                    if (right > colRight) colRight = right;
+                }
+
+                var spread = cv.ColumnLineSpread();
+                bool colClip = colRight <= colW + 0.5;
+                bool colNarrow = colW <= winW + 0.5;
+                // 容差 1 DIP：1.25 DPI 下 UseLayoutRounding 的量化步长是 0.8 DIP，
+                // 时间块多一层嵌套（分隔线 + 行）就可能差一个设备像素，属正常。
+                // 真错（比如没做格子统一）会差十几 DIP，这个容差抓得住。
+                bool colLabel = spread[1] - spread[0] <= 1.0;
+                bool colValue = spread[3] - spread[2] <= 1.0;
+                if (!colClip || !colNarrow || !colLabel || !colValue) fails++;
+
+                sb.AppendLine(string.Format("   竖排: 宽={0:0.0} DIP（横排 {1:0.0}）行数={2} 右端={3:0.0} => {4}",
+                    colW, winW, colRows, colRight,
+                    colClip && colNarrow ? "OK" : "FAIL"));
+                sb.AppendLine(string.Format("         标签列极差={0:0.00} 数值列极差={1:0.00} DIP => {2}",
+                    spread[1] - spread[0], spread[3] - spread[2],
+                    colLabel && colValue ? "OK" : "FAIL"));
+                sb.AppendLine();
+
+                cv.Close();
+
+                // ---- 阈值变色 ----
+                // 判据只有一条：超限那一项的字色必须真的变成 #FF6B6B，回落后必须变回原色。
+                // 拿截图看「红没红」不可靠 —— 深色壁纸上暖白也像偏红。
+                s.ColumnLayout = false;
+                s.ShowCpuTemp = true;
+                s.ShowVram = true;
+                var tv = new OverlayWindow();
+                tv.ApplySettings(s, true);
+                tv.Opacity = 0;
+                tv.Show();
+                tv.UpdateLayout();
+
+                var hot = new MetricsSnapshot
+                {
+                    TempCpuC = 85,
+                    TempCpuOk = true,
+                    TempCpuDetail = "hot",
+                    VramOk = true,
+                    VramPercent = 95,
+                    VramUsed = 1,
+                    VramBudget = 2,
+                };
+                tv.UpdateMetrics(hot);
+                string hotCt = tv.ValueFillOf("ct");
+                string hotVram = tv.ValueFillOf("vram");
+
+                var cool = new MetricsSnapshot
+                {
+                    TempCpuC = 70,
+                    TempCpuOk = true,
+                    TempCpuDetail = "cool",
+                    VramOk = true,
+                    VramPercent = 50,
+                    VramUsed = 1,
+                    VramBudget = 2,
+                };
+                tv.UpdateMetrics(cool);
+                string coolCt = tv.ValueFillOf("ct");
+                string coolVram = tv.ValueFillOf("vram");
+
+                // 读不到时（TempCpuOk=false）不许因为"解析失败"而变红：
+                // 温度传感器缺失的机器上，红字会变成永久误报。
+                var na = new MetricsSnapshot { TempCpuOk = false, TempCpuDetail = "na" };
+                tv.UpdateMetrics(na);
+                string naCt = tv.ValueFillOf("ct");
+
+                string HotFill = OverlayWindow.HotColorArgb;
+                bool hotOk = hotCt == HotFill && hotVram == HotFill;
+                bool coolOk = coolCt == coolVram && coolCt != hotCt;
+                bool naOk = naCt == coolCt;
+                if (!hotOk || !coolOk || !naOk) fails++;
+
+                sb.AppendLine(string.Format("   阈值变色: 超标={0}/{1} 回落={2}/{3} 读不到={4} => {5}",
+                    hotCt, hotVram, coolCt, coolVram, naCt,
+                    hotOk && coolOk && naOk ? "OK" : "FAIL"));
+                sb.AppendLine();
+
+                tv.Close();
+
+                // ---- 多显示器：记住的屏不在了要回落主屏 ----
+                // 这是「拔掉副屏 / 换接口」的真实场景。数值判据很简单：
+                // 回落成功就该重新贴到主屏右上角（右边距 = EdgeRight、上边距 = EdgeTop）；
+                // 回落失败的表现是把窗口摆到不存在的坐标上，人眼看不到，只能靠矩形判定。
+                var ghost = new AppSettings();
+                ghost.MonitorId = @"\\.\DISPLAY_NOT_EXIST";
+                var gv = new OverlayWindow();
+                gv.ApplySettings(ghost, true);
+                gv.Opacity = 0;
+                gv.Show();
+                gv.UpdateLayout();
+
+                bool ghostOk = Math.Abs(gv.RightMargin - OverlayWindow.EdgeRight) <= 1.0
+                            && Math.Abs(gv.TopMargin - OverlayWindow.EdgeTop) <= 1.0;
+                if (!ghostOk) fails++;
+
+                sb.AppendLine(string.Format("   失联屏回落: 右边距={0:0.0}（期望 {1:0.0}）上边距={2:0.0}（期望 {3:0.0}）=> {4}",
+                    gv.RightMargin, OverlayWindow.EdgeRight,
+                    gv.TopMargin, OverlayWindow.EdgeTop, ghostOk ? "OK" : "FAIL"));
+                sb.AppendLine();
+
+                gv.Close();
             }
 
             sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
@@ -2879,7 +3057,8 @@ namespace PerfOverlay
                 || cfg.ShowCpuTemp != _settings.ShowCpuTemp || cfg.ShowGpuTemp != _settings.ShowGpuTemp
                 || cfg.SizeMode != _settings.SizeMode
                 || cfg.TextColor != _settings.TextColor
-                || cfg.ShowOutline != _settings.ShowOutline;
+                || cfg.ShowOutline != _settings.ShowOutline
+                || cfg.ColumnLayout != _settings.ColumnLayout;
 
             _settings = cfg;
             _overlay.ApplySettings(cfg, rowsChanged);
@@ -2900,6 +3079,10 @@ namespace PerfOverlay
                 ApplyHotkeyFromSettings();
 
             if (_tray != null) _tray.Visible = cfg.ShowTrayIcon;
+
+            // 面板取消勾选托盘时浮窗可能早已隐藏 —— 这一路径同样要守卫，
+            // 否则「关浮窗 → 取消托盘」两步就把程序变成了后台幽灵。
+            EnsureVisibleAnchor();
 
             if (_saveTimer != null) { _saveTimer.Stop(); _saveTimer.Start(); }
         }
@@ -3009,7 +3192,45 @@ namespace PerfOverlay
                 ScheduleHideTrim(1500);
             }
             if (_tray != null) _miShow.Text = visible ? L10n.T("L.CtxHide") : L10n.T("L.TrayShow");
+
+            // 藏浮窗这条路径也可能把最后一个入口关掉（托盘已被面板取消勾选），
+            // 守卫放在写盘之前：纠正后的状态要一起落盘，否则重启又回到「全都不可见」。
+            EnsureVisibleAnchor();
             SettingsStore.Save(_settings);
+        }
+
+        /// <summary>
+        /// 守卫：浮窗与托盘至少留一个能点到的入口。
+        ///
+        /// 两个开关各自独立，任意两条路径都能让它们同时为 false ——
+        /// 面板取消勾选托盘 + 托盘菜单「隐藏浮窗」（或热键），
+        /// 那时程序还在跑、采集还在继续，屏幕上却没有任何东西可点，只能去任务管理器结束进程。
+        ///
+        /// 不静默纠正：改完弹一次托盘气泡，让用户知道「你刚关掉的那个被我打开了」。
+        /// 优先保住托盘 —— 托盘菜单能重新打开浮窗也能退出；反过来只剩浮窗时，
+        /// 用户得双击浮窗才能进设置，退路更窄。
+        /// </summary>
+        /// <returns>true 表示本次调用纠正了状态</returns>
+        private bool EnsureVisibleAnchor()
+        {
+            if (_settings == null) return false;
+            if (_settings.OverlayVisible || _settings.ShowTrayIcon) return false;
+
+            _settings.ShowTrayIcon = true;
+            if (_tray != null) _tray.Visible = true;
+            if (_settingsWin != null) _settingsWin.Bind(_settings);
+
+            try
+            {
+                if (_tray != null)
+                    _tray.ShowBalloonTip(4000, L10n.T("L.AppTitle"),
+                        L10n.T("L.KeepOneVisible"), Forms.ToolTipIcon.Warning);
+            }
+            catch (Exception) { }
+
+            SettingsStore.Save(_settings);
+            LogInfo("Visible", "浮窗与托盘同时被关，已自动恢复托盘");
+            return true;
         }
 
         // ==================================================================

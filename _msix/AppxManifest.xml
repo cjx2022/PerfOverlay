@@ -26,7 +26,7 @@
   <Identity
     Name="BillChen.PerfOverlay"
     Publisher="CN=BillChen"
-    Version="1.0.2.0"
+    Version="1.1.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

@@ -285,7 +285,7 @@
                              面板本身、右键菜单与托盘菜单会一起变色（主题字典整份替换）。 -->
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="76" />
+                                <ColumnDefinition Width="84" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource L.Theme}" VerticalAlignment="Center"
@@ -294,7 +294,7 @@
                                 <!-- 三个选项各带一枚缩略图：缩略图里画的是「那个主题长什么样」，
                                      配色写死（浅=白底深字，深=深底浅字），**不跟当前主题走** ——
                                      它的语义是预览，不是装饰，跟着当前主题变色就失去意义了。 -->
-                                <RadioButton x:Name="SegThemeLight" Style="{StaticResource SegButton}" Padding="9,6"
+                                <RadioButton x:Name="SegThemeLight" Style="{StaticResource SegButton}" Padding="7,6"
                                              GroupName="theme" Checked="OnThemeChanged">
                                     <StackPanel Orientation="Horizontal">
                                         <Border Width="17" Height="12" CornerRadius="3" Background="#FFFFFFFF"
@@ -302,7 +302,7 @@
                                         <TextBlock Text="{DynamicResource L.ThemeLight}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </RadioButton>
-                                <RadioButton x:Name="SegThemeDark" Style="{StaticResource SegButton}" Padding="9,6"
+                                <RadioButton x:Name="SegThemeDark" Style="{StaticResource SegButton}" Padding="7,6"
                                              GroupName="theme" Checked="OnThemeChanged">
                                     <StackPanel Orientation="Horizontal">
                                         <Border Width="17" Height="12" CornerRadius="3" Background="#FF10161F"
@@ -310,7 +310,7 @@
                                         <TextBlock Text="{DynamicResource L.ThemeDark}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </RadioButton>
-                                <RadioButton x:Name="SegThemeAuto" Style="{StaticResource SegButton}" Padding="9,6"
+                                <RadioButton x:Name="SegThemeAuto" Style="{StaticResource SegButton}" Padding="7,6"
                                              Margin="0" GroupName="theme" Checked="OnThemeChanged">
                                     <StackPanel Orientation="Horizontal">
                                         <Border Width="17" Height="12" CornerRadius="3"
@@ -333,7 +333,7 @@
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="76" />
+                                <ColumnDefinition Width="84" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource L.FontSize}" VerticalAlignment="Center"
@@ -350,7 +350,7 @@
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="76" />
+                                <ColumnDefinition Width="84" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{DynamicResource L.RefreshInterval}" VerticalAlignment="Center"
@@ -369,7 +369,7 @@
 
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="76" />
+                                <ColumnDefinition Width="84" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
@@ -386,12 +386,31 @@
 
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="76" />
+                                <ColumnDefinition Width="84" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="TxtTextColor" Text="{DynamicResource L.TextColor}" VerticalAlignment="Center"
-                                       HorizontalAlignment="Left"
-                                       Foreground="{DynamicResource TextPrimary}" FontSize="13" />
+                            <!-- 说明圈放在标签右侧：文字是「文字颜色」，圈解释的是「变成红色」这件事，
+                                 两者同属一列才不会让下面六枚色块被挤走。列宽从 76 加到 84 是为了
+                                 英文 "Text color"（实测 61.6 DIP）后面还能放下 4+14 的圈，
+                                 76 在英文下会溢出 —— 只有这一列要，其余标签都短。 -->
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtTextColor" Text="{DynamicResource L.TextColor}" VerticalAlignment="Center"
+                                           HorizontalAlignment="Left"
+                                           Foreground="{DynamicResource TextPrimary}" FontSize="13" />
+                                <Border Style="{StaticResource InfoTip}">
+                                    <TextBlock Text="i" FontSize="9" FontWeight="Bold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextHint}" />
+                                    <Border.ToolTip>
+                                        <ToolTip MaxWidth="360">
+                                            <StackPanel>
+                                                <TextBlock Text="{DynamicResource L.ThresholdWhat}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                <TextBlock TextWrapping="Wrap" Text="{DynamicResource L.ThresholdTip}" />
+                                            </StackPanel>
+                                        </ToolTip>
+                                    </Border.ToolTip>
+                                </Border>
+                            </StackPanel>
                             <StackPanel x:Name="ColorRow" Grid.Column="1" Orientation="Horizontal"
                                         VerticalAlignment="Center">
                                 <RadioButton x:Name="Sw0" Style="{StaticResource Swatch}" Tag="#FFFFFF"
@@ -415,9 +434,33 @@
                             </StackPanel>
                         </Grid>
 
-                        <CheckBox x:Name="ChkOutline" Style="{StaticResource Switch}"
-                                  Content="{DynamicResource L.Outline}"
-                                  Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                        <!-- 描边开关与横/竖排按钮同一行：按钮贴在右侧，与开关文字之间留 8 DIP。
+                             双段按钮的样式照抄底栏「中/Eng」——当前形态用强调色，
+                             这样既看得出现在是哪种，也看得出按下去会变成哪种。 -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <CheckBox x:Name="ChkOutline" Style="{StaticResource Switch}"
+                                      VerticalAlignment="Center"
+                                      Content="{DynamicResource L.Outline}"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <Button x:Name="BtnLayout" Grid.Column="1" Style="{StaticResource GhostButton}"
+                                    Padding="7,5" Margin="8,0,0,0" MinWidth="82"
+                                    VerticalAlignment="Center" Click="OnLayoutClick"
+                                    ToolTip="{DynamicResource L.LayoutTip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="TxtLayoutRow" Text="{DynamicResource L.LayoutRow}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                    <TextBlock Text="/" FontSize="11" Margin="3,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextHint}" />
+                                    <TextBlock x:Name="TxtLayoutCol" Text="{DynamicResource L.LayoutCol}"
+                                               FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
                     </StackPanel>
                 </Border>
 
@@ -458,6 +501,7 @@
                                  看起来就是「左右两列开关一高一低」。 -->
                             <CheckBox x:Name="ChkTray" Grid.Row="1" Grid.Column="2"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.TrayIcon}"
+                                      ToolTip="{DynamicResource L.TrayIconTip}"
                                       Margin="0,0,0,10"
                                       Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                         </Grid>
