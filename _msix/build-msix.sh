@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 构建 PerfOverlay v1.0.2 的 MSIX 包（本地产物，不签名、不提交）
+# 构建 PerfOverlay v1.1.0 的 MSIX 包（本地产物，不签名、不提交）
 #
 # 用法： bash _msix/build-msix.sh
 # 前提： D:\winsdk 完整安装（makeappx.exe 在 bin\10.0.28000.0\x64）
 #
-# 产物： _msix/out/PerfOverlay-1.0.2.msix
+# 产物： _msix/out/PerfOverlay-1.1.0.msix
 # 说明： 商店提交不需要 CA 签名（微软认证后会用自己的证书重签）；
 #        本地若要双击安装，需另行自签名并把证书导入「受信任的人」。
 
@@ -24,8 +24,8 @@ ROOT="$(dirname "$HERE")"
 STAGE="$HERE/stage"
 OUT="$HERE/out"
 MAKEAPPX="/d/winsdk/bin/10.0.28000.0/x64/makeappx.exe"
-EXE="$ROOT/dist/PerfOverlay-1.0.2.exe"
-PKG="$OUT/PerfOverlay-1.0.2.msix"
+EXE="$ROOT/dist/PerfOverlay-1.1.0.exe"
+PKG="$OUT/PerfOverlay-1.1.0.msix"
 
 # 候选清单逐级回落（铁律 2）：单一写法必有一半场景失效且静默
 if [ ! -x "$MAKEAPPX" ]; then
@@ -37,7 +37,7 @@ if [ ! -x "$MAKEAPPX" ]; then
   done
 fi
 [ -x "$MAKEAPPX" ] || { echo "[FAIL] 找不到 makeappx.exe" >&2; exit 1; }
-[ -f "$EXE" ] || { echo "[FAIL] 找不到 $EXE，先构建 v1.0.2" >&2; exit 1; }
+[ -f "$EXE" ] || { echo "[FAIL] 找不到 $EXE，先构建 v1.1.0" >&2; exit 1; }
 
 echo "[1/3] 准备 staging 目录"
 rm -rf "$STAGE"

@@ -1,4 +1,4 @@
-# PerfOverlay v1.0.2 · 微软商店版准备说明
+# PerfOverlay v1.1.0 · 微软商店版准备说明
 
 本文只讲**本地已做完什么、提交前还差什么**。打包产物未签名、未提交。
 
@@ -8,11 +8,11 @@
 
 | 项 | 值 |
 |---|---|
-| 包文件 | `_msix/out/PerfOverlay-1.0.2.msix` |
-| 大小 | 676,428 B |
-| sha256 | `8e61fe55e082808a8f6c648a6f369abb8ccfa46d999b3861a0c95ba39eeca8d1` |
-| 包内 exe | `dist/PerfOverlay-1.0.2.exe`（sha256 `15d64087ffcb2a50a251f06d335fa50933aae26db9373b2a2a681b7efd24516c`） |
-| Identity | `BillChen.PerfOverlay` / `CN=BillChen` / `1.0.2.0` / x64 |
+| 包文件 | `_msix/out/PerfOverlay-1.1.0.msix` |
+| 大小 | 688,735 B |
+| sha256 | `bd1d369fb4264caf1d3852ff3ce7bc0f6a8e6611efa671e2a33f8dbfb8f737a2` |
+| 包内 exe | `dist/PerfOverlay-1.1.0.exe`（sha256 `63cad03bbacd5c68d368b3a90a807c738b1916126a23b020697a19492a32c72a`） |
+| Identity | `BillChen.PerfOverlay` / `CN=BillChen` / `1.1.0.0` / x64 |
 | 包内语言声明 | `zh-cn` + `en-us`（同一个包，不按语言拆包） |
 | 最低系统 | Windows 10 1809（10.0.17763.0） |
 | 能力 | `runFullTrust`（桌面桥必需），未声明任何设备能力 |
@@ -28,7 +28,7 @@
 
 **结论：一个应用产品、一次提交、一个 MSIX 包，覆盖全球市场。** 商店把「语言」拆成三个互相关联但不同的维度，别混为一谈：
 
-| 维度 | 在哪设 | 影响什么 | v1.0.2 怎么做 |
+| 维度 | 在哪设 | 影响什么 | v1.1.0 怎么做 |
 |---|---|---|---|
 | 包声明语言 | manifest `<Resources>` | 商店页「支持语言」、Windows 运行时语言匹配 | `zh-cn` + `en-us` 写进**同一个包** |
 | 商店一览语言 | Partner Center → 应用概述 → Add/remove languages | 名称/说明/截图/功能列表，每种语言一份 | 中文 + 英文各填一份 |
@@ -124,7 +124,7 @@
 | 定价和可用性 | 市场=全部、受众=公共、基价=**免费** |
 | 属性 | 类别=实用工具；**隐私策略 URL**：本程序不上传任何数据，可不填；若审核问起，在认证说明里写清「纯本地采集，无网络传输」 |
 | 年龄分级 | 全部问卷必答 |
-| 包 | 上传 `PerfOverlay-1.0.2.msix`（只有这一个包，中英文都在里面） |
+| 包 | 上传 `PerfOverlay-1.1.0.msix`（只有这一个包，中英文都在里面） |
 | 商店一览 | **中文 + 英文各一份**：说明（≤10000 字符）、至少 1 张截图、功能列表（≤20 项，每项 ≤200 字符） |
 | 提交选项 | 「认证说明」里写明：CT 降级、自启用 startupTask、需加入 Performance Log Users 组 |
 
@@ -138,7 +138,7 @@
 
 ```bash
 SDK="/d/winsdk/App Certification Kit"
-MSIX="/d/workbuddy-space/PerfOverlay/_msix/out/PerfOverlay-1.0.2.msix"
+MSIX="/d/workbuddy-space/PerfOverlay/_msix/out/PerfOverlay-1.1.0.msix"
 
 # 1. 生成自签证书（当前用户）
 "$SDK/signtool.exe" sign /fd SHA256 /a "$MSIX" 2>&1 || echo "没有可用证书，跳过"
