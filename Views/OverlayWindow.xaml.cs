@@ -21,7 +21,16 @@ namespace PerfOverlay.Views
         private readonly Dictionary<string, GroupUi> _groups = new Dictionary<string, GroupUi>();
 
         private bool _dragging;
-        private Point _lastScreenPoint;
+        /// <summary>拖动起点：光标物理坐标（抓的是 GetCursorPos，不是 WPF 的 DIP 点）。</summary>
+        private NativeMethods.POINT _dragCursor;
+        /// <summary>拖动起点：窗口物理矩形。</summary>
+        private System.Drawing.Rectangle _dragRect;
+
+        /// <summary>主屏缩放比。浮窗的**物理**尺寸以它为基准（见 SizeRatio）。</summary>
+        private double _refScale;
+
+        /// <summary>最近一次读数：换屏重建会把文字刷回占位符，重建完立刻回填，避免闪一下 N/A。</summary>
+        private MetricsSnapshot _lastSnap;
 
         /// <summary>
         /// 竖排模式由 <c>_settings.ColumnLayout</c> 决定，是**用户在面板上点的**，
@@ -114,6 +123,80 @@ namespace PerfOverlay.Views
         public bool IsColumnLayout { get { return ColumnMode; } }
 
         /// <summary>
+        /// 诊断用：横排下相邻两组之间的**墨迹间隙**（DIP）。
+        ///
+        /// 为什么不能只看布局框的间距：数值格子是定宽的，短数字后面天然留白，
+        /// 用户眼睛量的是「前一个数的最后一个字 → 后一组标签的第一个字」，
+        /// 这段距离 = 组间距 + 格子里的空白。v1.1.0 的「组间缝太大」就是这段一直是 13~18 DIP。
+        /// 这里把它逐组量出来，断言直接改它，不再靠肉眼看缩略图。
+        /// </summary>
+        public double[] InkGaps()
+        {
+            var gaps = new List<double>();
+            double fs = ScaledFontSize();
+            double strokeW = ScaledStrokeWidth();
+            double pad = strokeW / 2.0;
+
+            double prevRight = double.NaN;
+            foreach (var child in RowsHost.Children)
+            {
+                var fe = child as FrameworkElement;
+                if (fe == null) continue;
+
+                double inkLeft = fe.TranslatePoint(new Point(0, 0), this).X - pad;
+
+                GroupUi g = null;
+                foreach (var kv in _groups)
+                {
+                    if (ReferenceEquals(kv.Value.Root, child)) { g = kv.Value; break; }
+                }
+
+                if (g != null && g.Value != null && !double.IsNaN(prevRight))
+                    gaps.Add(inkLeft - prevRight);
+
+                if (g != null && g.Value != null) prevRight = InkRight(g.Value, strokeW);
+                else prevRight = fe.TranslatePoint(new Point(0, 0), this).X + fe.ActualWidth;
+            }
+            return gaps.ToArray();
+        }
+
+        /// <summary>诊断用：逐组打印 标签宽 / 格子宽 / 当前值的墨迹宽。</summary>
+        public string[] GapBreakdown()
+        {
+            var list = new List<string>();
+            double fs = ScaledFontSize();
+            double strokeW = ScaledStrokeWidth();
+            foreach (var child in RowsHost.Children)
+            {
+                GroupUi g = null;
+                foreach (var kv in _groups)
+                    if (ReferenceEquals(kv.Value.Root, child)) { g = kv.Value; break; }
+                if (g == null || g.Value == null) continue;
+                double cell = g.Value.ActualWidth > 0 ? g.Value.ActualWidth : g.Value.Width;
+                double ink = TextWidth(g.Value.Text ?? "", g.Value.FontSize, g.Value.FontWeight);
+                string lab = g.Label == null ? "(时间)" :
+                    (g.Label.Text + "=" + g.Label.ActualWidth.ToString("0.0"));
+                list.Add(string.Format("{0,-14} 格={1,5:0.0} 墨={2,5:0.0} 空={3,5:0.0}", lab, cell, ink, cell - ink));
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>某个数值控件里「字的最后一笔」落在哪个 X（DIP）。</summary>
+        private double InkRight(OutlineText v, double strokeW)
+        {
+            double left = v.TranslatePoint(new Point(0, 0), this).X;
+            double w = v.ActualWidth > 0 ? v.ActualWidth : v.Width;
+            string t = v.Text ?? "";
+            double tw = TextWidth(t, v.FontSize, v.FontWeight);
+            double pad = strokeW / 2.0;
+
+            if (v.TextAlignment == TextAlignment.Center) left += (w - tw) / 2.0;
+            else if (v.TextAlignment == TextAlignment.Right) left += w - tw - pad;
+
+            return left + tw + pad;
+        }
+
+        /// <summary>
         /// 诊断用：某项数值的字色（ARGB）。阈值变色只能靠取色定案 ——
         /// #FF6B6B 与纯白在深色壁纸的截图里都可能被看成「偏亮」，肉眼分辨不了。
         /// </summary>
@@ -161,13 +244,17 @@ namespace PerfOverlay.Views
             MouseLeftButtonUp += OnCardMouseUp;
             MouseRightButtonUp += OnCardRightClick;
 
+            // 鼠标捕获被系统抢走（弹窗、UAC、切换窗口）时不会再收到 MouseUp，
+            // 不把 _dragging 复位就变成「窗口黏在光标上」，只能重启程序。
+            LostMouseCapture += OnCardLostCapture;
+
             // 宽度在 BuildGroups 里按实测文字算定，这里只需定位
-            Loaded += (s, e) => { UpdateLayout(); Reposition(); };
+            Loaded += (s, e) => { RefreshWindowSize(); Reposition(); };
             SizeChanged += (s, e) => Reposition();
 
-            // 跨到 DPI 不同的屏时 WPF 会换缩放，而工作区/屏幕矩形的换算依赖当前 DPI。
-            // 不重算就会按旧 DPI 的比例落位，在 144 DPI 那块屏上会偏出十几像素。
-            DpiChanged += (s, e) => { UpdateLayout(); Reposition(); };
+            // 跨到 DPI 不同的屏时 WPF 会按新缩放比重排内容。定位本身走物理坐标，
+            // 这里只需要在布局完成后把位置再钉一次（拖动中会被 Reposition 自己挡掉）。
+            DpiChanged += (s, e) => RefreshForScreen();
 
             // 窗口关掉就停掉层级守护：定时器跨窗口存活，句柄失效后再 SetWindowPos
             // 只是白费调用，还会让探针的 ReassertCount 继续涨、误导断言。
@@ -232,31 +319,13 @@ namespace PerfOverlay.Views
 
             if (rebuildRows)
             {
-                // 重建会换宽度。SizeToContent 让窗口以左上角为锚往右长，
-                // 所以贴右边的浮窗会被顶出屏幕 —— 必须重算 Left。
-                double oldW = ActualWidth > 0 ? ActualWidth : Width;
-                double oldLeft = double.IsNaN(Left) ? 0 : Left;
-
                 BuildGroups();
                 UpdateLayout();
 
-                if (mode > -2)
-                {
-                    if (mode >= 0)
-                    {
-                        // 落在左上/中上/右上三档之一：重新贴一次该档，宽度变了也还是贴在那
-                        AlignHorizontal(mode);
-                    }
-                    else
-                    {
-                        // 自定义位置（拖过的）：**保留**它，只把右边缘钉住。
-                        // 1.0.x 的做法是一律回右上档，等于「点一下显示项开关就把你拖的位置弄丢」；
-                        // 横/竖排切换更明显 —— 用户按的是形态，位置不该跟着变。
-                        double newW = ActualWidth > 0 ? ActualWidth : oldW;
-                        Left = oldLeft + (oldW - newW);
-                        SyncOffsetFromPosition();
-                    }
-                }
+                // 落在左上/中上/右上三档之一：重建后按新宽度重新贴一次该档。
+                // 自定义位置（拖过的）不用动：OffsetX 是「相对右边缘的偏移」，
+                // 宽度变了右边缘照样钉在原地，等于「点一下显示项开关就把位置弄丢」那套已经不存在了。
+                if (mode >= 0) AlignHorizontal(mode);
             }
 
             ApplyWindowStyle();
@@ -267,19 +336,45 @@ namespace PerfOverlay.Views
             if (IsLoaded) SyncOffsetFromPosition();
         }
 
-        /// <summary>把当前 Left/Top 反算成 OffsetX/OffsetY，与拖动结束时的算法保持同一口径。</summary>
+        /// <summary>把窗口此刻的真实位置反算成 OffsetX/OffsetY。不对外通知（避免递归）。</summary>
         private void SyncOffsetFromPosition()
         {
-            if (double.IsNaN(Left) || double.IsNaN(Top)) return;
+            EncodePositionFromWindow(false);
+        }
 
-            double w = ActualWidth > 0 ? ActualWidth : Width;
-            if (double.IsNaN(w) || w <= 0) w = 200;
+        /// <summary>拖动结束后把窗口的真实位置记进配置（物理 → 目标屏 DIP 偏移）。</summary>
+        private void CommitPositionFromWindow()
+        {
+            EncodePositionFromWindow(true);
+        }
 
-            double wl, wt, wr, wb;
-            GetWorkAreaDip(out wl, out wt, out wr, out wb);
+        private void EncodePositionFromWindow(bool notify)
+        {
+            var r = PhysicalRect();
+            var sc = ScreenOfRect(r) ?? ResolveScreen();
+            if (sc == null) return;
 
-            _settings.OffsetX = Left - (wr - w - EdgeRight);
-            _settings.OffsetY = Top - (wt + EdgeTop);
+            // 先记屏幕、再用**这块屏**的缩放比反算偏移 ——
+            // 顺序反了就拿旧屏的坐标编码新屏的位置，下次启动直接跳到别处。
+            _settings.MonitorId = sc.DeviceName;
+
+            // 一律用**窗口自己的**缩放比做 DIP ↔ 物理换算，不用目标屏的缩放。
+            // 浮窗是分层窗口（AllowsTransparency=True），WPF 不会跟随跨屏 DPI：
+            // 实测窗口句柄 DPI 已到 192，WPF 仍停在 125% —— 此时 Left/Top/ActualWidth
+            // 全部活在 125% 的坐标系里，拿 200% 去除就会把落点算到屏幕外（右边距 119 DIP）。
+            // 用 WindowScale() 的好处是不写死：将来换成非分层窗口，它会自己变成屏的缩放。
+            double s = WindowScale();
+            // 公式里那个 +EdgeRight 不是笔误，是 1.1.0 一直在用的 -EdgeRight 把边距减了两遍：
+            // (r.Left - (workRight - w)) / s 得到的是「窗口左边缘离贴右基准的 DIP 距离」，
+            // 这个距离本身就等于 OffsetX - EdgeRight，所以回算要 +EdgeRight。
+            // 用 -EdgeRight 时每次松手/换屏都会额外左移 2×8 = 16 DIP，表现是「拖完自己跳一下」
+            // 且档位从「右上(2)」掉到「自定义(-1)」，下次启动还沿用这个偏移继续往左漂。
+            _settings.OffsetX = (r.Left - (sc.WorkingArea.Right - r.Width)) / s + EdgeRight;
+            _settings.OffsetY = (r.Top - sc.WorkingArea.Top) / s - EdgeTop;
+
+            if (!notify) return;
+            var h = PositionChanged;
+            if (h != null) h(this, _settings);
         }
 
         private void BuildGroups()
@@ -291,15 +386,18 @@ namespace PerfOverlay.Views
             // 形态跟着设置走：横排 = 一整行，竖排 = 每项占一行。
             RowsHost.Orientation = column ? Orientation.Vertical : Orientation.Horizontal;
 
-            double fs = _settings.FontSizeMain;
+            // 字号**不做**按屏折算，见 ScaledFontSize 的注释：
+            // 分层窗口下 WPF 跨屏不换 DPI，折算只会把字号等比缩小，
+            // 表现就是「用按钮切到屏 2 之后特别小」。
+            double fs = ScaledFontSize();
             // 标签与数值的间隙：0.34 偏松（"FPS   60" 中间能塞进两个字），先收到 0.22；
             // 换字体后字宽整体变大，0.22 仍显松，v1.1.0 再减半到 0.11。
             double labelGap = Math.Round(fs * 0.11);
-            // 组间距：早先设 0，靠数值控件的定宽余量当间隙，5 项时看着够用；
-            // 加到 8 项后时间（"21:45" 几乎填满自己的格子）与 FPS 会贴在一起读成一串。
-            // 改成显式 0.28 字高（M 号 = 5 DIP）：给出稳定的呼吸感，又不至于把整行拉长。
-            // 换字体后同样偏松，v1.1.0 减半到 0.14（M 号 = 3 DIP）。
-            double groupGap = Math.Round(fs * 0.14);
+            // 组间距：用户量到的「FT 6 和 CPU 1% 之间那条缝」其实是两段叠起来的 ——
+            // 数值格子按最宽数字定宽、又左对齐，短数字后面那段**空出来的格子**才是主犯。
+            // v1.2.0 把数值改成格内居中（空出来的部分左右对半分），
+            // 这段显式间距就只负责「组与组之间真的要有呼吸」这一件事，所以给得很克制。
+            double groupGap = Math.Round(fs * 0.18);
             // 竖排的行距：groupGap 是横向呼吸，3 DIP 在纵向只够贴边。
             // 行高约 1.2 字高，行间给到 0.42 字高才分得开，又不至于散成一堆孤立数字。
             double rowGap = Math.Round(fs * 0.42);
@@ -309,12 +407,7 @@ namespace PerfOverlay.Views
             Brush valueBrush = new SolidColorBrush(textColor);
             Brush labelBrush = new SolidColorBrush(Color.FromArgb(0xE6, textColor.R, textColor.G, textColor.B));
             Brush outlineBrush = _settings.ShowOutline ? ContrastOutline(textColor) : null;
-            double strokeW = _settings.ShowOutline ? StrokeWidth(fs) : 0;
-
-            // 值宽取「最宽可能值」的实测宽度：100% / 240 之类都不会顶破
-            double valueW = Math.Ceiling(Math.Max(
-                Math.Max(TextWidth("100%", fs, FontWeights.SemiBold), TextWidth("240", fs, FontWeights.SemiBold)),
-                fs * 2.4)) + strokeW;
+            double strokeW = ScaledStrokeWidth();
 
             // 每一项自带「数值宽度模板」：按该项上限定宽，既防抖动，又不会让
             // "144" 在按 100% 定的格子里右端空出一大截、把组间空隙撑得忽大忽小。
@@ -337,14 +430,19 @@ namespace PerfOverlay.Views
 
             bool clockShown = _settings.ShowClock;
 
+            // 占位符宽度必须算进格子：N/A 比 "888" 还宽，格子只按数字定宽时它会顶出去，
+            // 直接压到下一组的标签上（「显示 N/A 时 fps 和 low 挤在一起」就是这么来的）。
+            double placeholderW = Math.Ceiling(TextWidth("N/A", fs, FontWeights.SemiBold));
+
             // 先算出每项自己的标签宽 / 数值宽
             double[] labelWs = new double[items.Count];
             double[] cellWs = new double[items.Count];
             for (int i = 0; i < items.Count; i++)
             {
                 labelWs[i] = Math.Ceiling(TextWidth(items[i][1], fs, FontWeights.Normal)) + strokeW;
-                cellWs[i] = Math.Ceiling(TextWidth(items[i][2], fs, FontWeights.SemiBold)) + strokeW;
-                if (cellWs[i] < valueW * 0.7) cellWs[i] = valueW * 0.7;   // 太窄的格子读起来像漏字
+                cellWs[i] = Math.Max(
+                    Math.Ceiling(TextWidth(items[i][2], fs, FontWeights.SemiBold)),
+                    placeholderW) + strokeW;
             }
 
             // 竖排时把格子统一到最宽的那一档：各用各的宽度竖着堆，标签（"FPS" 与 "low(1%)"
@@ -369,6 +467,9 @@ namespace PerfOverlay.Views
                          labelGap, isLast ? 0 : (column ? rowGap : groupGap), strokeW,
                          labelBrush, valueBrush, outlineBrush, column);
             }
+
+            // 重建会把文字刷回占位符；手上有最近一次读数就直接回填，避免换屏瞬间闪 N/A。
+            if (_lastSnap != null) UpdateMetrics(_lastSnap);
 
             if (clockShown)
             {
@@ -465,7 +566,8 @@ namespace PerfOverlay.Views
                 Fill = valueBrush,
                 Outline = outlineBrush,
                 OutlineWidth = strokeW,
-                TextAlignment = TextAlignment.Left,
+                // 与其它组同一套口径：横排格内居中（竖排在上一分支里，仍靠左）
+                TextAlignment = TextAlignment.Center,
                 Width = cellW,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 0, 2),
@@ -568,10 +670,11 @@ namespace PerfOverlay.Views
                 Fill = valueBrush,
                 Outline = outlineBrush,
                 OutlineWidth = strokeW,
-                // 数值改成左对齐：右对齐时数值被推到 valueW 的右端，
-                // 「60」这种两位数前面会空出一大截，看着像 FPS 和 60 之间有大缝。
-                // valueW 仍然固定，所以组与组的列位置照样不抖，只是数值紧贴自己的标签。
-                TextAlignment = TextAlignment.Left,
+                // 数值左对齐时，短值（"60"）后面会空出半个到一个字的格子宽度，
+                // 再叠上组间距，就成了一看就嫌大的「组间缝」。改成格内居中：
+                // 空出来的部分左右对半分，两侧都不突兀，组与组的节奏也稳定。
+                // 竖排不动 —— 那一列要的是左边缘连成直线，居中反而会散。
+                TextAlignment = column ? TextAlignment.Left : TextAlignment.Center,
                 Width = valueW,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 0, 2),
@@ -591,6 +694,8 @@ namespace PerfOverlay.Views
 
         public void UpdateMetrics(MetricsSnapshot s)
         {
+            if (s == null) return;
+            _lastSnap = s;
             if (!_settings.AnyMetricVisible()) return;
 
             if (_settings.ShowCpu)
@@ -765,26 +870,61 @@ namespace PerfOverlay.Views
 
         public void Reposition()
         {
-            // SizeToContent 下宽度由内容决定，必须用布局完成后的 ActualWidth；
-            // 布局还没跑完时依次退回 Width / DesiredSize，保证 Show 之前也有个合理位置。
-            double w = ActualWidth > 0 ? ActualWidth : Width;
-            if (double.IsNaN(w) || w <= 0) w = DesiredSize.Width;
-            if (double.IsNaN(w) || w <= 0) w = 200;
+            // 拖动中一律不动：那段时间窗口位置由「光标物理坐标」驱动，
+            // 任何一次重排（跨屏换 DPI 会触发 SizeChanged）都会拿还没更新的
+            // OffsetX 把它弹回旧位置 —— 这正是「拖到第二块屏会抖/会失败」的根因。
+            if (_dragging) return;
 
-            double workLeft, workTop, workRight, workBottom;
-            GetWorkAreaDip(out workLeft, out workTop, out workRight, out workBottom);
+            var sc = ResolveScreen();
+            if (sc == null) return;
+
+            // 一律用**窗口自己的**缩放比做 DIP ↔ 物理换算，不用目标屏的缩放。
+            // 浮窗是分层窗口（AllowsTransparency=True），WPF 不会跟随跨屏 DPI：
+            // 实测窗口句柄 DPI 已到 192，WPF 仍停在 125% —— 此时 Left/Top/ActualWidth
+            // 全部活在 125% 的坐标系里，拿 200% 去除就会把落点算到屏幕外（右边距 119 DIP）。
+            // 用 WindowScale() 的好处是不写死：将来换成非分层窗口，它会自己变成屏的缩放。
+            double s = WindowScale();
+            double w = CurrentWidth();
+
+            // 目标屏自己的 DIP 空间：工作区与窗口宽度用同一个缩放比换算，
+            // 换屏时基准跟着这块屏走，不会出现「按主屏 125% 算出来的位置落在 100% 屏上」。
+            double workTop = sc.WorkingArea.Top / s;
+            double workRight = sc.WorkingArea.Right / s;
 
             // 基准位置仍按工作区算（默认贴右上角，不压任务栏），
             // 但边界夹紧按整块屏幕算 —— 用户往上拖到任务栏/屏幕底是合法操作。
             double left = workRight - w - EdgeRight + _settings.OffsetX;
             double top = workTop + EdgeTop + _settings.OffsetY;
 
-            double scLeft, scTop, scRight, scBottom;
-            GetScreenDip(out scLeft, out scTop, out scRight, out scBottom);
-            ClampToScreen(ref left, ref top, w, WindowHeight(), scLeft, scTop, scRight, scBottom);
+            ClampToScreen(ref left, ref top, w, WindowHeight(),
+                sc.Bounds.Left / s, sc.Bounds.Top / s, sc.Bounds.Right / s, sc.Bounds.Bottom / s);
 
-            Left = left;
-            Top = top;
+            SetPositionPhysical(left * s, top * s);
+        }
+
+        /// <summary>
+        /// 按内容重定窗口尺寸。
+        ///
+        /// 坑：窗口句柄还没建时 WPF 会把「默认非客户区」算进 SizeToContent 的测量里
+        /// （实测多出 11~15 DIP），之后内容变矮它又不会收回来 —— 表现是文字在一行浮窗里
+        /// 上下各留一条缝、上边距量出来总是差 1~8 DIP。把 Width/Height 置空再排一次，
+        /// 让它按真实内容重新定尺寸。
+        /// </summary>
+        private void RefreshWindowSize()
+        {
+            Width = double.NaN;
+            Height = double.NaN;
+            InvalidateMeasure();
+            UpdateLayout();
+        }
+
+        /// <summary>窗口宽度：布局没跑完时依次退回 Width / DesiredSize。</summary>
+        private double CurrentWidth()
+        {
+            double w = ActualWidth > 0 ? ActualWidth : Width;
+            if (double.IsNaN(w) || w <= 0) w = DesiredSize.Width;
+            if (double.IsNaN(w) || w <= 0) w = 200;
+            return w;
         }
 
         /// <summary>窗口高度：布局没跑完时依次退回 Height / DesiredSize。</summary>
@@ -794,6 +934,164 @@ namespace PerfOverlay.Views
             if (double.IsNaN(h) || h <= 0) h = DesiredSize.Height;
             if (double.IsNaN(h) || h <= 0) h = 40;
             return h;
+        }
+
+        // ==================================================================
+        // 物理像素：多屏定位的唯一真相
+        //
+        // 为什么不用 WPF 的 Left/Top 当基准：它们是「按窗口当前所在屏的缩放比
+        // 折算出来的 DIP」，窗口一换屏，同一对数字代表的物理位置就变了。
+        // 混合 DPI 下这就是「拖到副屏会抖、会跳、会变大」的来源。
+        // 这里改成：位置全部以物理像素读写，DIP 只出现在配置里的偏移量那一层
+        // （偏移量按**目标屏**的缩放比折算，所以换屏后仍是同一个像素距离）。
+        // ==================================================================
+
+        /// <summary>窗口此刻的物理像素矩形。句柄还没建时按当前 DIP 折算。</summary>
+        internal System.Drawing.Rectangle PhysicalRect()
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            NativeMethods.RECT r;
+            if (hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(hwnd, out r))
+                return System.Drawing.Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+
+            double s = WindowScale();
+            double left = double.IsNaN(Left) ? 0 : Left;
+            double top = double.IsNaN(Top) ? 0 : Top;
+            return new System.Drawing.Rectangle(
+                (int)Math.Round(left * s), (int)Math.Round(top * s),
+                (int)Math.Round(CurrentWidth() * s), (int)Math.Round(WindowHeight() * s));
+        }
+
+        /// <summary>窗口当前 DPI 缩放（WPF 视角）。只在拿不到目标屏 DPI 时兜底。</summary>
+        private double WindowScale()
+        {
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                return dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            }
+            catch (Exception) { return 1.0; }
+        }
+
+        /// <summary>
+        /// 某块屏的缩放比（物理 / DIP）。用 GetDpiForMonitor 而不是窗口的 DPI：
+        /// 刚把窗口挪过去、还没收到 WM_DPICHANGED 时，窗口的 DPI 还是旧屏的。
+        /// </summary>
+        private static double ScaleOfScreen(System.Windows.Forms.Screen sc, double fallback)
+        {
+            if (sc == null) return fallback;
+            try
+            {
+                var pt = new NativeMethods.POINT
+                {
+                    X = sc.Bounds.Left + sc.Bounds.Width / 2,
+                    Y = sc.Bounds.Top + sc.Bounds.Height / 2
+                };
+                var hmon = NativeMethods.MonitorFromPoint(pt, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                uint dx, dy;
+                if (hmon != IntPtr.Zero
+                    && NativeMethods.GetDpiForMonitor(hmon, NativeMethods.MDT_EFFECTIVE_DPI, out dx, out dy) == 0
+                    && dx > 0)
+                {
+                    return dx / 96.0;
+                }
+            }
+            catch (Exception) { }
+            return fallback;
+        }
+
+        private double ScreenScale(System.Windows.Forms.Screen sc)
+        {
+            return ScaleOfScreen(sc, WindowScale());
+        }
+
+        /// <summary>
+        /// 实际使用的字号。
+        ///
+        /// 这里**不做**按屏折算。曾经试过「主屏缩放 / 当前屏缩放」把字号折回去，
+        /// 但浮窗是分层窗口，WPF 跨屏根本不换 DPI，折算就变成了纯缩小：
+        /// 切到 200% 的屏上字号掉到 0.625 倍，用户看到的就是「切过去特别小」。
+        /// 现在保持基准字号，物理尺寸由 WPF 的 125% 渲染决定，
+        /// 两块屏的物理尺寸自然一致（实测都是 584 物理宽）。
+        /// </summary>
+        private double ScaledFontSize()
+        {
+            return _settings.FontSizeMain;
+        }
+
+        /// <summary>实际使用的描边宽度（与字号同一个基准）。</summary>
+        private double ScaledStrokeWidth()
+        {
+            return _settings.ShowOutline ? StrokeWidth(_settings.FontSizeMain) : 0;
+        }
+
+        /// <summary>
+        /// 屏幕或缩放比变了之后重排一次：字号折算值变了，宽度、行高、组间距都要跟着换。
+        /// 重建后立刻回填最近一次读数，别让用户看到一瞬间的 N/A。
+        /// </summary>
+        public void RefreshForScreen()
+        {
+            BuildGroups();
+            UpdateLayout();
+            Reposition();
+        }
+
+        /// <summary>
+        /// 把消息泵跑空。</summary>
+        /// <remarks>
+        /// 跨屏时 WM_DPICHANGED 是排队投递的：SetWindowPos 返回那一刻 WPF 的 DpiScale 还是旧值。
+        /// 不泵就立刻重建，等于又按旧 DPI 算了一遍 —— 这正是「切到屏 2 变小」的成因。
+        /// </remarks>
+        private static void DrainDispatcher(int rounds)
+        {
+            for (int i = 0; i < rounds; i++)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Background,
+                    new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+            }
+        }
+
+        /// <summary>按物理像素摆窗口（尺寸交给 WPF 的 SizeToContent）。</summary>
+        private void SetPositionPhysical(double x, double y)
+        {
+            int px = (int)Math.Round(x);
+            int py = (int)Math.Round(y);
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, px, py, 0, 0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER
+                    | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOOWNERZORDER);
+                return;
+            }
+
+            // 句柄未建（构造期）：只能退回 WPF 坐标，等 Loaded 后重新落一次
+            double s = WindowScale();
+            Left = px / s;
+            Top = py / s;
+        }
+
+        /// <summary>窗口矩形落在哪块屏上（按交集面积最大算，物理像素）。</summary>
+        private static System.Windows.Forms.Screen ScreenOfRect(System.Drawing.Rectangle rect)
+        {
+            try
+            {
+                System.Windows.Forms.Screen best = null;
+                long bestArea = -1;
+                foreach (var sc in System.Windows.Forms.Screen.AllScreens)
+                {
+                    var r = System.Drawing.Rectangle.Intersect(rect, sc.Bounds);
+                    long area = (long)r.Width * r.Height;
+                    if (area > bestArea) { bestArea = area; best = sc; }
+                }
+                if (best != null) return best;
+                return System.Windows.Forms.Screen.PrimaryScreen;
+            }
+            catch (Exception) { return null; }
         }
 
         /// <summary>
@@ -813,6 +1111,9 @@ namespace PerfOverlay.Views
         /// </summary>
         private const double VisibleGrip = 24;
 
+        /// <summary>拖动夹紧留给屏幕内的最小可见量（物理像素）。</summary>
+        private const int KeepVisiblePx = 40;
+
         private static void ClampToScreen(ref double left, ref double top,
             double w, double h, double screenLeft, double screenTop, double screenRight, double screenBottom)
         {
@@ -830,15 +1131,25 @@ namespace PerfOverlay.Views
         /// <summary>
         /// 把浮窗横向贴到 0=左上 / 1=中上 / 2=右上。纵向一律回到顶部。
         /// 位置仍以 OffsetX 表达，「拖动」那条路径不用改。
+        /// 宽度取**物理矩形**反算：跨屏换缩放比后 ActualWidth 与真实像素宽可能差一帧，
+        /// 用错了这一档就会偏出几像素。
         /// </summary>
         public void AlignHorizontal(int mode)
         {
-            double w = ActualWidth > 0 ? ActualWidth : Width;
-            if (double.IsNaN(w) || w <= 0) w = DesiredSize.Width;
-            if (double.IsNaN(w) || w <= 0) w = 200;
+            var sc = ResolveScreen();
+            if (sc == null) return;
 
-            double workLeft, workTop, workRight, workBottom;
-            GetWorkAreaDip(out workLeft, out workTop, out workRight, out workBottom);
+            // 一律用**窗口自己的**缩放比做 DIP ↔ 物理换算，不用目标屏的缩放。
+            // 浮窗是分层窗口（AllowsTransparency=True），WPF 不会跟随跨屏 DPI：
+            // 实测窗口句柄 DPI 已到 192，WPF 仍停在 125% —— 此时 Left/Top/ActualWidth
+            // 全部活在 125% 的坐标系里，拿 200% 去除就会把落点算到屏幕外（右边距 119 DIP）。
+            // 用 WindowScale() 的好处是不写死：将来换成非分层窗口，它会自己变成屏的缩放。
+            double s = WindowScale();
+            var r = PhysicalRect();
+            double w = r.Width / s;
+
+            double workLeft = sc.WorkingArea.Left / s;
+            double workRight = sc.WorkingArea.Right / s;
 
             double baseLeft = workRight - w - EdgeRight;
             double target;
@@ -854,12 +1165,20 @@ namespace PerfOverlay.Views
         /// <summary>当前落在哪一档（0/1/2）；拖到别处就是 -1。容差 3 DIP。</summary>
         public int CurrentAlignMode()
         {
-            double w = ActualWidth > 0 ? ActualWidth : Width;
-            if (double.IsNaN(w) || w <= 0) w = DesiredSize.Width;
-            if (double.IsNaN(w) || w <= 0) w = 200;
+            var sc = ResolveScreen();
+            if (sc == null) return -1;
 
-            double workLeft, workTop, workRight, workBottom;
-            GetWorkAreaDip(out workLeft, out workTop, out workRight, out workBottom);
+            // 一律用**窗口自己的**缩放比做 DIP ↔ 物理换算，不用目标屏的缩放。
+            // 浮窗是分层窗口（AllowsTransparency=True），WPF 不会跟随跨屏 DPI：
+            // 实测窗口句柄 DPI 已到 192，WPF 仍停在 125% —— 此时 Left/Top/ActualWidth
+            // 全部活在 125% 的坐标系里，拿 200% 去除就会把落点算到屏幕外（右边距 119 DIP）。
+            // 用 WindowScale() 的好处是不写死：将来换成非分层窗口，它会自己变成屏的缩放。
+            double s = WindowScale();
+            var r = PhysicalRect();
+            double w = r.Width / s;
+
+            double workLeft = sc.WorkingArea.Left / s;
+            double workRight = sc.WorkingArea.Right / s;
 
             double baseLeft = workRight - w - EdgeRight;
             double left = baseLeft + _settings.OffsetX;
@@ -870,21 +1189,28 @@ namespace PerfOverlay.Views
             return -1;
         }
 
-        /// <summary>诊断用：当前 DPI 缩放。</summary>
+        /// <summary>诊断用：当前 DPI 缩放（窗口所在屏）。</summary>
         public double GetDpiScale()
         {
             var dpi = VisualTreeHelper.GetDpi(this);
             return dpi.DpiScaleX;
         }
 
-        /// <summary>窗口右边缘到工作区右边缘的距离（DIP），正常应等于 EdgeRight。</summary>
+        /// <summary>窗口右边缘到工作区右边缘的距离（DIP，按目标屏缩放比折算），正常应等于 EdgeRight。</summary>
         public double RightMargin
         {
             get
             {
-                double l, t, r, b;
-                GetWorkAreaDip(out l, out t, out r, out b);
-                return r - (Left + ActualWidth);
+                var sc = ResolveScreen();
+                if (sc == null) return double.NaN;
+                // 一律用**窗口自己的**缩放比做 DIP ↔ 物理换算，不用目标屏的缩放。
+            // 浮窗是分层窗口（AllowsTransparency=True），WPF 不会跟随跨屏 DPI：
+            // 实测窗口句柄 DPI 已到 192，WPF 仍停在 125% —— 此时 Left/Top/ActualWidth
+            // 全部活在 125% 的坐标系里，拿 200% 去除就会把落点算到屏幕外（右边距 119 DIP）。
+            // 用 WindowScale() 的好处是不写死：将来换成非分层窗口，它会自己变成屏的缩放。
+            double s = WindowScale();
+                var r = PhysicalRect();
+                return (sc.WorkingArea.Right - r.Right) / s;
             }
         }
 
@@ -893,24 +1219,41 @@ namespace PerfOverlay.Views
         {
             get
             {
-                double l, t, r, b;
-                GetWorkAreaDip(out l, out t, out r, out b);
-                return Top - t;
+                var sc = ResolveScreen();
+                if (sc == null) return double.NaN;
+                // 一律用**窗口自己的**缩放比做 DIP ↔ 物理换算，不用目标屏的缩放。
+            // 浮窗是分层窗口（AllowsTransparency=True），WPF 不会跟随跨屏 DPI：
+            // 实测窗口句柄 DPI 已到 192，WPF 仍停在 125% —— 此时 Left/Top/ActualWidth
+            // 全部活在 125% 的坐标系里，拿 200% 去除就会把落点算到屏幕外（右边距 119 DIP）。
+            // 用 WindowScale() 的好处是不写死：将来换成非分层窗口，它会自己变成屏的缩放。
+            double s = WindowScale();
+                return (PhysicalRect().Top - sc.WorkingArea.Top) / s;
             }
         }
 
-        /// <summary>诊断用：当前认定的工作区（DIP）与窗口实际矩形。</summary>
+        /// <summary>诊断用：目标屏的工作区与窗口实际矩形（DIP，按该屏缩放比折算）。</summary>
         public string GetWorkAreaText()
         {
-            double l, t, r, b;
-            GetWorkAreaDip(out l, out t, out r, out b);
-            return string.Format("L={0:0.0} T={1:0.0} R={2:0.0} B={3:0.0}  |  Left={4:0.0} Top={5:0.0} Width={6:0.0} 右边距={7:0.0}",
-                l, t, r, b, Left, Top, ActualWidth, r - (Left + ActualWidth));
+            var sc = ResolveScreen();
+            if (sc == null) return "无屏幕信息";
+
+            // 一律用**窗口自己的**缩放比做 DIP ↔ 物理换算，不用目标屏的缩放。
+            // 浮窗是分层窗口（AllowsTransparency=True），WPF 不会跟随跨屏 DPI：
+            // 实测窗口句柄 DPI 已到 192，WPF 仍停在 125% —— 此时 Left/Top/ActualWidth
+            // 全部活在 125% 的坐标系里，拿 200% 去除就会把落点算到屏幕外（右边距 119 DIP）。
+            // 用 WindowScale() 的好处是不写死：将来换成非分层窗口，它会自己变成屏的缩放。
+            double s = WindowScale();
+            var r = PhysicalRect();
+            return string.Format(
+                "L={0:0.0} T={1:0.0} R={2:0.0} B={3:0.0} DPI={4:0.00}  |  Left={5:0.0} Top={6:0.0} Width={7:0.0} 右边距={8:0.0}",
+                sc.WorkingArea.Left / s, sc.WorkingArea.Top / s,
+                sc.WorkingArea.Right / s, sc.WorkingArea.Bottom / s, s,
+                r.Left / s, r.Top / s, r.Width / s, (sc.WorkingArea.Right - r.Right) / s);
         }
 
         /// <summary>
         /// 浮窗该落在哪块屏：优先配置里记住的设备名，找不到（拔了/换了接口）就回落主屏。
-        /// 返回 null 表示连屏幕枚举都失败了，调用方走 SystemParameters 兜底。
+        /// 返回 null 表示连屏幕枚举都失败了。
         /// </summary>
         private System.Windows.Forms.Screen ResolveScreen()
         {
@@ -930,126 +1273,143 @@ namespace PerfOverlay.Views
             catch (Exception) { return null; }
         }
 
-        /// <summary>
-        /// 窗口此刻压在哪块屏上（按与窗口矩形交集最大的一块算）。
-        /// 拖动结束记屏幕用它 —— 只看「左上角落在哪」会在两个屏的交界处判错。
-        /// </summary>
-        private System.Windows.Forms.Screen ScreenUnderWindow()
+        // ---- 显示器列表 / 切换（面板上那枚「1|2」小按钮走这里）----
+
+        /// <summary>诊断用：屏幕数量。</summary>
+        public int ScreenCount
         {
+            get
+            {
+                try { return System.Windows.Forms.Screen.AllScreens.Length; }
+                catch (Exception) { return 1; }
+            }
+        }
+
+        /// <summary>诊断用：当前浮窗停在第几块屏（0 基）。</summary>
+        public int CurrentScreenIndex
+        {
+            get
+            {
+                try
+                {
+                    var sc = ResolveScreen();
+                    if (sc == null) return 0;
+                    var all = System.Windows.Forms.Screen.AllScreens;
+                    for (int i = 0; i < all.Length; i++)
+                        if (string.Equals(all[i].DeviceName, sc.DeviceName, StringComparison.OrdinalIgnoreCase))
+                            return i;
+                }
+                catch (Exception) { }
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// 把浮窗搬到第 N 块屏（0 基）。位置策略：
+        /// - 当前落在左上/中上/右上某一档 → 在新屏上还是那一档（用户选的是「档位」，不是坐标）；
+        /// - 当前是拖出来的自定义位置 → 原样带过去，越界时由 Reposition 夹紧。
+        /// 采集目标不受影响：日志仍然盯前台应用，换屏只挪窗口。
+        /// </summary>
+        public void MoveToScreen(int index)
+        {
+            System.Windows.Forms.Screen target = null;
             try
             {
-                var dpi = VisualTreeHelper.GetDpi(this);
-                double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
-                double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
+                var all = System.Windows.Forms.Screen.AllScreens;
+                if (all.Length == 0) return;
+                if (index < 0) index = 0;
+                if (index >= all.Length) index = all.Length - 1;
+                target = all[index];
+            }
+            catch (Exception) { return; }
+            if (target == null) return;
 
-                double w = ActualWidth > 0 ? ActualWidth : 200;
-                double left = double.IsNaN(Left) ? 0 : Left;
-                double top = double.IsNaN(Top) ? 0 : Top;
+            int mode = CurrentAlignMode();          // 先量档位，再换 MonitorId
+            _settings.MonitorId = target.DeviceName;
 
-                // Screen 用的是物理像素，窗口坐标是 DIP，先换算再判交集
-                var rect = new System.Drawing.Rectangle(
-                    (int)Math.Round(left * sx), (int)Math.Round(top * sy),
-                    (int)Math.Round(w * sx), (int)Math.Round(WindowHeight() * sy));
+            // 顺序是这里最容易错的地方：
+            // 先在**旧 DPI** 下重建，等于按旧缩放算字号，搬到 200% 的屏上物理尺寸只剩 0.63 倍
+            // （用户看到的就是「切到屏 2 特别小」）。必须先把窗口真的挪到目标屏，
+            // 让系统按跨屏路径发 WM_DPICHANGED，等 WPF 把 DpiScale 换过来之后再重建。
+            var wa = target.WorkingArea;
+            SetPositionPhysical(wa.Left + 40, wa.Top + 40);
+            DrainDispatcher(3);
 
-                System.Windows.Forms.Screen best = null;
-                long bestArea = -1;
+            RefreshForScreen();
+            DrainDispatcher(2);
+
+            if (mode >= 0) AlignHorizontal(mode);
+            else
+            {
+                // 自定义位置：把「离右边缘多少」原样搬过去，纵向归零（新屏顶边对不齐旧屏时更安全）
+                _settings.OffsetY = 0;
+                Reposition();
+            }
+            DrainDispatcher(2);
+            CommitPositionFromWindow();
+        }
+
+        /// <summary>面板上那排「1|2|3」用的屏幕清单（设备名，顺序与 AllScreens 一致）。</summary>
+        public string[] ScreenNames()
+        {
+            var list = new System.Collections.Generic.List<string>();
+            try
+            {
+                foreach (var sc in System.Windows.Forms.Screen.AllScreens)
+                    list.Add(sc.DeviceName);
+            }
+            catch (Exception) { }
+            return list.ToArray();
+        }
+
+        /// <summary>
+        /// 诊断用：按物理像素平移窗口，并走完「松手」时的记账流程 —— 等价于拖了一次。
+        /// 拖拽本身要真鼠标，探针没法抓；但「跨屏之后位置记对没记对」可以这样验。
+        /// </summary>
+        public void DebugDragBy(int dx, int dy)
+        {
+            var r = PhysicalRect();
+            int x = r.Left + dx, y = r.Top + dy;
+            ClampPhysical(ref x, ref y, r.Width, r.Height);
+            SetPositionPhysical(x, y);
+            CommitPositionFromWindow();
+        }
+
+        /// <summary>诊断用：窗口的物理矩形（left,top,w,h）。</summary>
+        public string PhysicalRectText()
+        {
+            var r = PhysicalRect();
+            return string.Format("{0},{1} {2}x{3}", r.Left, r.Top, r.Width, r.Height);
+        }
+
+        /// <summary>诊断用：全部屏幕的「设备名 / 主屏 / 物理矩形 / 缩放比」。</summary>
+        public string[] ScreenInfos()
+        {
+            var list = new System.Collections.Generic.List<string>();
+            try
+            {
                 foreach (var sc in System.Windows.Forms.Screen.AllScreens)
                 {
-                    var r = System.Drawing.Rectangle.Intersect(rect, sc.Bounds);
-                    long area = (long)r.Width * r.Height;
-                    if (area > bestArea) { bestArea = area; best = sc; }
-                }
-                return best ?? ResolveScreen();
-            }
-            catch (Exception) { return ResolveScreen(); }
-        }
-
-        /// <summary>
-        /// 全部显示器拼成的虚拟桌面（DIP，含任务栏）。
-        /// 拖动时用它当边界：单块屏当边界会让窗口在跨屏那一刻「跳」一下 ——
-        /// 一旦跨过去，另一块屏的边界只允许留 40 DIP 在屏内，窗口会被拽回去一大截。
-        /// </summary>
-        private void GetVirtualScreenDip(out double left, out double top, out double right, out double bottom)
-        {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
-            double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
-
-            try
-            {
-                var r = System.Windows.Forms.SystemInformation.VirtualScreen;
-                left = r.Left / sx;
-                top = r.Top / sy;
-                right = r.Right / sx;
-                bottom = r.Bottom / sy;
-                return;
-            }
-            catch (Exception) { }
-
-            GetScreenDip(out left, out top, out right, out bottom);
-        }
-
-        /// <summary>
-        /// 主显示器工作区，换算成 WPF 的 DIP。
-        /// 用 WinForms 的 WorkingArea（物理像素、已排除任务栏）——
-        /// WPF 的 SystemParameters.WorkArea 在「任务栏停靠在顶部/侧边」或
-        /// 多显示器混合 DPI 时会给出错误工作区（实测：顶部任务栏时它仍返回 Top=0，
-        /// 浮窗直接被任务栏压住）。
-        /// </summary>
-        private void GetWorkAreaDip(out double left, out double top, out double right, out double bottom)
-        {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
-            double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
-
-            try
-            {
-                var sc = ResolveScreen();
-                if (sc != null)
-                {
-                    var r = sc.WorkingArea;
-                    left = r.Left / sx;
-                    top = r.Top / sy;
-                    right = r.Right / sx;
-                    bottom = r.Bottom / sy;
-                    return;
+                    double s = ScaleOfScreen(sc, WindowScale());
+                    list.Add(string.Format("{0} primary={1} bounds={2} work={3} dpi={4:0.00}",
+                        sc.DeviceName, sc.Primary, sc.Bounds, sc.WorkingArea, s));
                 }
             }
             catch (Exception) { }
-
-            var wa = SystemParameters.WorkArea;
-            left = wa.Left; top = wa.Top; right = wa.Right; bottom = wa.Bottom;
+            return list.ToArray();
         }
 
         /// <summary>
-        /// 整块屏幕的 DIP 矩形（含任务栏）。拖动边界用这个，不用工作区。
-        /// 与 <see cref="GetWorkAreaDip"/> 一样先走 Screen.PrimaryScreen，失败再退回 SystemParameters。
+        /// 全部显示器拼成的虚拟桌面（**物理像素**，含任务栏）。拖动时用它当边界：
+        /// 单块屏当边界会让窗口在跨屏那一刻「跳」一下。
+        /// 这里不做 DIP 换算 —— 混合 DPI 下虚拟桌面根本没有统一的 DIP 尺寸。
         /// </summary>
-        private void GetScreenDip(out double left, out double top, out double right, out double bottom)
+        private System.Drawing.Rectangle VirtualScreenPhysical()
         {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            double sx = dpi.DpiScaleX <= 0 ? 1 : dpi.DpiScaleX;
-            double sy = dpi.DpiScaleY <= 0 ? 1 : dpi.DpiScaleY;
-
-            try
-            {
-                var sc = ResolveScreen();
-                if (sc != null)
-                {
-                    var r = sc.Bounds;
-                    left = r.Left / sx;
-                    top = r.Top / sy;
-                    right = r.Right / sx;
-                    bottom = r.Bottom / sy;
-                    return;
-                }
-            }
+            try { return System.Windows.Forms.SystemInformation.VirtualScreen; }
             catch (Exception) { }
-
-            // 退路：工作区 + 假定的任务栏高度（拿不到真实屏幕时只能这样兜底）
-            double wl, wt, wr, wb;
-            GetWorkAreaDip(out wl, out wt, out wr, out wb);
-            left = wl; top = wt; right = wr; bottom = wb + 40;
+            var r = PhysicalRect();
+            return new System.Drawing.Rectangle(r.Left - 4000, r.Top - 4000, r.Width + 8000, r.Height + 8000);
         }
 
         // ==================================================================
@@ -1068,7 +1428,11 @@ namespace PerfOverlay.Views
             if (_settings.LockPosition || _settings.ClickThrough) return;
 
             _dragging = true;
-            _lastScreenPoint = PointToScreen(e.GetPosition(this));
+            // 抓「光标物理坐标 + 窗口物理矩形」当锚点：整段拖动只在物理像素里做加法，
+            // 不碰 DIP，也就不存在「按哪块屏的缩放比换算」这个问题。
+            NativeMethods.POINT pt;
+            if (NativeMethods.GetCursorPos(out pt)) _dragCursor = pt;
+            _dragRect = PhysicalRect();
             CaptureMouse();
             e.Handled = true;
         }
@@ -1077,25 +1441,24 @@ namespace PerfOverlay.Views
         {
             if (!_dragging) return;
 
-            var cur = PointToScreen(e.GetPosition(this));
-            var dpi = VisualTreeHelper.GetDpi(this);
-            double dx = (cur.X - _lastScreenPoint.X) / dpi.DpiScaleX;
-            double dy = (cur.Y - _lastScreenPoint.Y) / dpi.DpiScaleY;
+            NativeMethods.POINT cur;
+            if (!NativeMethods.GetCursorPos(out cur)) return;
 
-            double left = Left + dx;
-            double top = Top + dy;
+            int dx = cur.X - _dragCursor.X;
+            int dy = cur.Y - _dragCursor.Y;
+            if (dx == 0 && dy == 0) return;
 
-            // 拖拽边界按**整个虚拟桌面**算，不按单块屏：
-            // 单块屏当边界，跨屏那一刻另一块屏只允许留 40 DIP 在屏内，窗口会被拽回去一大截，
-            // 表现就是「拖到第二块屏时跳一下」。任务栏那块仍然允许落脚。
-            double sl, st, sr, sb;
-            GetVirtualScreenDip(out sl, out st, out sr, out sb);
-            ClampToScreen(ref left, ref top,
-                ActualWidth > 0 ? ActualWidth : 200, WindowHeight(), sl, st, sr, sb);
+            // 起点 + 总位移（不是逐帧累加）：逐帧累加在跨屏换 DPI 那一帧会吃到
+            // 一次错误的缩放比，误差会一直留着，表现就是「越拖越偏」。
+            int x = _dragRect.Left + dx;
+            int y = _dragRect.Top + dy;
 
-            Left = left;
-            Top = top;
-            _lastScreenPoint = cur;
+            // 尺寸用**当前**真实像素尺寸：跨屏后 WPF 会按新 DPI 重排内容，
+            // 沿用拖动开始时的尺寸去夹紧，会把窗口卡在离边缘很远的地方。
+            var now = PhysicalRect();
+            ClampPhysical(ref x, ref y, now.Width, now.Height);
+
+            SetPositionPhysical(x, y);
         }
 
         private void OnCardMouseUp(object sender, MouseButtonEventArgs e)
@@ -1105,18 +1468,37 @@ namespace PerfOverlay.Views
             ReleaseMouseCapture();
             e.Handled = true;
 
-            // 先记下窗口现在压在哪块屏，再用那块屏的工作区反算偏移 ——
-            // 顺序反了就会拿旧屏的坐标去编码新屏的位置，下次启动直接跳到别处。
-            var sc = ScreenUnderWindow();
-            if (sc != null) _settings.MonitorId = sc.DeviceName;
+            CommitPositionFromWindow();
+        }
 
-            double wl, wt, wr, wb;
-            GetWorkAreaDip(out wl, out wt, out wr, out wb);
-            _settings.OffsetX = Left - (wr - ActualWidth - EdgeRight);
-            _settings.OffsetY = Top - (wt + EdgeTop);
+        /// <summary>捕获被系统抢走：按「松手」处理，别让窗口黏在光标上。</summary>
+        private void OnCardLostCapture(object sender, MouseEventArgs e)
+        {
+            if (!_dragging) return;
+            _dragging = false;
+            CommitPositionFromWindow();
+        }
 
-            var h = PositionChanged;
-            if (h != null) h(this, _settings);
+        /// <summary>
+        /// 物理像素夹紧：边界是整个虚拟桌面（不按单块屏），
+        /// 保证窗口至少留一点在屏内，别拖出去找不回来。
+        /// 纵向允许压到任务栏上/屏幕最底（用户要的正是那个角落）。
+        /// </summary>
+        private void ClampPhysical(ref int x, ref int y, int w, int h)
+        {
+            var v = VirtualScreenPhysical();
+
+            int minX = v.Left - (w - KeepVisiblePx);
+            int maxX = v.Right - KeepVisiblePx;
+            if (minX > maxX) minX = maxX = v.Left;
+
+            if (x < minX) x = minX;
+            if (x > maxX) x = maxX;
+
+            if (y < v.Top) y = v.Top;
+            int maxY = v.Bottom - KeepVisiblePx;
+            if (maxY < v.Top) maxY = v.Top;
+            if (y > maxY) y = maxY;
         }
 
         private void OnCardRightClick(object sender, MouseButtonEventArgs e)
@@ -1172,5 +1554,55 @@ namespace PerfOverlay.Views
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
         public const uint SWP_FRAMECHANGED = 0x0020;
+        public const uint SWP_NOOWNERZORDER = 0x0200;
+
+        // ---- 多屏定位要用的几条 ----
+        // 位置一律按**物理像素**读写：混合 DPI 下每块屏的 DIP 空间各不相同，
+        // 把 A 屏的 DIP 当成 B 屏的用，误差就是一个缩放比（125% ↔ 100% 差 20%）。
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT pt);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        /// <summary>MDT_EFFECTIVE_DPI：拿这块屏「用户在显示设置里选的那个缩放比」。</summary>
+        [System.Runtime.InteropServices.DllImport("shcore.dll")]
+        public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType,
+            out uint dpiX, out uint dpiY);
+
+        /// <summary>进程级 DPI 感知：0=不感知 1=系统级 2=每显示器。</summary>
+        [System.Runtime.InteropServices.DllImport("shcore.dll")]
+        public static extern int GetProcessDpiAwareness(IntPtr hprocess, out int value);
+
+        /// <summary>线程级 DPI 上下文（值 -1~-5，PerMonitorV2 = -4）。</summary>
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern IntPtr GetThreadDpiAwarenessContext();
+
+        /// <summary>窗口当前 DPI（96 的倍数）。比 WPF 的 VisualTreeHelper 更直接。</summary>
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+        public const int MDT_EFFECTIVE_DPI = 0;
     }
 }

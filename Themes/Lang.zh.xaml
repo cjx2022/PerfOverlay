@@ -47,8 +47,8 @@
     <sys:String x:Key="L.RefreshInterval">刷新间隔</sys:String>
     <sys:String x:Key="L.Opacity">不透明度</sys:String>
     <sys:String x:Key="L.TextColor">文字颜色</sys:String>
-    <sys:String x:Key="L.ThresholdTip">超阈值时该项文字转红：CPU ≥80°C · GPU ≥80°C · 显存 ≥90% · 内存 ≥90%。回到阈值内自动恢复；读不到数值时不判定。</sys:String>
-    <sys:String x:Key="L.ThresholdWhat">什么时候变红</sys:String>
+    <sys:String x:Key="L.ThresholdTip">CPU / GPU 温度 ≥ 80 °C、显存 / 内存占用 ≥ 90% 时数值转红；回落自动恢复，无效读数不判定。</sys:String>
+    <sys:String x:Key="L.ThresholdWhat">阈值提醒</sys:String>
     <sys:String x:Key="L.ColorWhite">白</sys:String>
     <sys:String x:Key="L.ColorYellow">黄</sys:String>
     <sys:String x:Key="L.ColorCyan">青</sys:String>
@@ -68,11 +68,13 @@
     <sys:String x:Key="L.StartupTip">当前用户，登录后自动启动</sys:String>
     <sys:String x:Key="L.TrayIcon">显示托盘图标</sys:String>
     <sys:String x:Key="L.TrayIconTip">关掉浮窗后还能从托盘找回；与浮窗不能同时关闭</sys:String>
-    <sys:String x:Key="L.KeepOneVisible">浮窗和托盘图标不能同时关闭，已为你保留托盘图标</sys:String>
+    <sys:String x:Key="L.KeepOneVisible">浮窗与托盘图标不能同时关闭，已恢复托盘图标；否则将没有任何可操作的入口</sys:String>
+    <sys:String x:Key="L.TrayIconLocked">浮窗已隐藏：托盘图标是唯一入口，先显示浮窗再关闭</sys:String>
     <sys:String x:Key="L.PosLabel">浮窗位置</sys:String>
     <sys:String x:Key="L.PosLeft">左上</sys:String>
     <sys:String x:Key="L.PosCenter">中上</sys:String>
     <sys:String x:Key="L.PosRight">右上</sys:String>
+    <sys:String x:Key="L.ScreenSwitchTip">切到显示器 {0}</sys:String>
     <sys:String x:Key="L.HotkeyLabel">浮窗显示快捷键</sys:String>
     <sys:String x:Key="L.HotkeyTip">点一下再按组合键；Esc 取消，退格清除</sys:String>
     <sys:String x:Key="L.HotkeyNone">未设置</sys:String>

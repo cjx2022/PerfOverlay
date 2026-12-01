@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{DynamicResource L.SettingsTitle}"
-        Width="762"
+        Width="864"
         SizeToContent="Height"
         WindowStyle="None"
         ResizeMode="NoResize"
@@ -65,7 +65,33 @@
             </Setter>
         </Style>
 
-        <!-- 颜色色块：选了就套一圈强调色，白块在浅底上也靠这圈边看得见 -->
+        <!-- 屏幕切换段：浮窗位置那一排最左边的「显示器 + 数字」。
+         只负责显示与点击，具体有几段由代码按实际屏数生成（单屏时整块隐藏）。 -->
+    <Style x:Key="ScreenSegButton" TargetType="Button">
+        <Setter Property="Width" Value="22" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoft}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 颜色色块：选了就套一圈强调色，白块在浅底上也靠这圈边看得见 -->
         <Style x:Key="Swatch" TargetType="RadioButton">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Width" Value="28" />
@@ -539,16 +565,30 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
-                                <StackPanel x:Name="PosRow" Grid.Row="0" Orientation="Horizontal">
+                                <!-- 右对齐：让「右上」的右侧正好压在下方热键框的右框上。
+                                     左对齐时三枚按钮 + 屏幕切换段的总宽会顶破列宽 0.8 DIP，
+                                     最后一枚的右边框被裁掉一条，看上去像「显示不全」。 -->
+                                <StackPanel x:Name="PosRow" Grid.Row="0" Orientation="Horizontal"
+                                            HorizontalAlignment="Right">
+                                    <!-- 屏幕切换：一枚小显示器 + 屏号，点哪块就把浮窗搬到哪块。
+                                         放在「左上」左边（用户指定），单屏时整块隐藏。
+                                         段数由代码按实际屏数生成，最多四段。 -->
+                                    <Border x:Name="ScreenSeg" VerticalAlignment="Center"
+                                            Margin="0,0,4,0" Padding="2,0"
+                                            Background="{DynamicResource SegBg}"
+                                            BorderBrush="{DynamicResource SegBorder}" BorderThickness="1"
+                                            CornerRadius="6" Visibility="Collapsed">
+                                        <StackPanel x:Name="ScreenHost" Orientation="Horizontal" />
+                                    </Border>
                                     <!-- 三档用固定宽度，保证中英文都等宽。
                                          不能用 MinWidth + 右对齐：那样首枚按钮的 1px 左边框和左圆角
                                          会被 WPF 裁掉（截图上就是「左上按钮缺左边框」）。 -->
                                     <RadioButton x:Name="PosLeft" Content="{DynamicResource L.PosLeft}" Style="{StaticResource SegButton}"
-                                                 Width="68" Click="OnPositionPicked" />
+                                                 Width="66" Click="OnPositionPicked" />
                                     <RadioButton x:Name="PosCenter" Content="{DynamicResource L.PosCenter}" Style="{StaticResource SegButton}"
-                                                 Width="68" Click="OnPositionPicked" />
+                                                 Width="66" Click="OnPositionPicked" />
                                     <RadioButton x:Name="PosRight" Content="{DynamicResource L.PosRight}" Style="{StaticResource SegButton}"
-                                                 Width="68" Margin="0" Click="OnPositionPicked" />
+                                                 Width="66" Margin="0" Click="OnPositionPicked" />
                                 </StackPanel>
 
                                 <!-- 输入框左端与「左上」左边界、右端与「右上」右边界完全重合：

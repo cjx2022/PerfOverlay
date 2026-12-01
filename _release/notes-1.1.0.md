@@ -1,55 +1,51 @@
 ## v1.1.0
 
-**浮窗横排 / 竖排切换**
+### 新增
 
-外观卡片「文字描边」右侧新增「横排 / 竖排」按钮，一点即切。竖排时每项指标各占一行，长标签与短标签的数值列会对齐成一条直线，适合竖着摆在屏幕侧边。
+- **横排 / 竖排布局**：外观卡片「文字描边」右侧新增双段按钮，一键切换；竖排下每个指标单占一行，数值成列对齐。
+- **显示器切换**：浮窗位置行新增 `1|2` 分段按钮，点击直接切到目标显示器；单屏时自动隐藏。
+- **多显示器**：浮窗可拖至任意显示器并记住位置，重启后回到该屏；目标显示器不存在时回落主屏。
+- **阈值变色**：CPU / GPU 温度 ≥ 80 °C、显存 / 内存占用 ≥ 90 % 时对应数值转红，回落自动恢复；无有效读数不参与判定。
+- **阈值说明**：「文字颜色」右侧 ⓘ 内置阈值列表。
 
-**多显示器**
+### 优化
 
-浮窗可以拖到任意一块屏，并记住最后一次落在哪块屏上，重启后回到原位。拔掉副屏时会自动回落到主屏，不会跑到看不见的地方。采集目标不变，仍是前台游戏。
+- 指标组间距与标签间距收紧，三档字号下总宽减少约 6 %，组间不再留大片空白。
+- 采集初始化移至后台线程，浮窗出现后立即可操作。
+- 竖排布局的标签列与数值列统一到最宽项，读数稳定成列。
 
-**过阈值自动变红**
+### 修复
 
-内置阈值：CPU / GPU 温度 ≥ 80°C、显存 / 内存 ≥ 90%。超过时只有那一项的数值转红，回到阈值内自动恢复原色；读不到值的项（N/A）不会被误判。「文字颜色」右侧的 ⓘ 里写了具体阈值。
-
-**指标组间距收紧**
-
-换字体后组与组之间显得松散，这次把组间距与标签间距整体收窄（约 5~7% 的总宽），一行能省出更明显的空间。
-
-**不会再把界面全部藏起来**
-
-浮窗和托盘图标不能同时关闭，至少留一个能点到的入口。真关到最后一个时会自动恢复托盘图标并提示一次。
-
-**细节修正**
-
-- 主题三档按钮在英文界面下不再顶出卡片右边界
-- 「文字描边」去掉括号里的说明，正文只留动作名
+- 浮窗与托盘图标互斥：浮窗隐藏时托盘开关禁用并说明原因；两者同时关闭时自动恢复托盘图标。
+- 切换显示器后按目标屏重新计算尺寸与位置，不再出现缩放不一致或落位偏移。
+- 位置偏移换算重复扣减边距，导致拖动或切屏后位置漂移。
+- 切换横排 / 竖排时保留自定义位置，不再弹回右上角。
+- 英文界面「主题」三档按钮超出卡片右边界。
+- 上次退出时浮窗为隐藏状态，手动启动后浮窗不显示。
 
 ---
 
 ## English
 
-**Row / Column layout**
+### Added
 
-A new `Row / Col` button next to *Text outline* in the Appearance card flips the overlay between a single line and one metric per line. In column mode the value column lines up regardless of label length — handy for a tall strip along the screen edge.
+- **Row / column layout**: a `Row / Col` segment next to *Text outline* switches between a single line and one metric per line; values align in a column.
+- **Display switch**: a `1|2` segment in the Position row moves the overlay to the target display; hidden on single-display systems.
+- **Multi-monitor**: the overlay can be dragged to any display and reopens there; falls back to the primary display when that monitor is unavailable.
+- **Threshold highlighting**: CPU / GPU ≥ 80 °C or VRAM / RAM usage ≥ 90 % turns the value red and restores automatically; invalid readings are never flagged.
+- **Threshold reference**: the ⓘ next to *Text color* lists the built-in limits.
 
-**Multiple monitors**
+### Improved
 
-Drag the overlay to any display and it remembers which one it was on, restoring there next launch. Unplug that monitor and it falls back to the primary display instead of hiding off-screen. The capture target is unchanged — still the foreground game.
+- Tighter gaps between metric groups and labels: about 6 % narrower overall at all three font sizes.
+- Capture initialisation moved off the UI thread; the overlay is interactive as soon as it appears.
+- Column layout aligns label and value columns to the widest item.
 
-**Turns red past a threshold**
+### Fixed
 
-Built-in limits: CPU / GPU temperature ≥ 80°C, VRAM / RAM ≥ 90%. Only that one value turns red, and it returns to its normal colour once back under the limit. Missing readings (N/A) are never flagged. The exact numbers are listed under the ⓘ next to *Text color*.
-
-**Tighter spacing**
-
-Groups sat a little loose after the font change — group and label gaps are now roughly halved, trimming 5–7% off the total width.
-
-**No more hiding every entry point**
-
-The overlay and the tray icon can no longer be switched off at the same time; at least one stays reachable. If you do close the last one, the tray icon comes back with a one-time notice.
-
-**Fixes**
-
-- Theme buttons no longer overflow the card edge in English
-- Removed the parenthetical hint from *Text outline*
+- Overlay and tray icon are mutually exclusive: the tray switch is disabled while the overlay is hidden, and the tray icon is restored if both would be off.
+- Size and position are recomputed for the target display after a monitor switch — no scaling mismatch or offset drift.
+- Position offset subtracted the edge margin twice, causing drift after dragging or switching displays.
+- Switching between row and column layout keeps a custom position instead of returning to the top-right corner.
+- Theme segments overflowed the card's right edge in the English UI.
+- The overlay stayed hidden on manual launch when it was hidden at last exit.

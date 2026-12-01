@@ -121,10 +121,16 @@ namespace PerfOverlay
         private static void LogInfo(string stage, string message)
         {
             if (!_diagnostic) return;
-            WriteLog("INF", stage, message);
+            WriteLog("INF", stage, "+" + _boot.ElapsedMilliseconds + "ms " + message);
         }
 
         private static bool _diagnostic;
+
+        /// <summary>
+        /// 从程序集加载那一刻起算的启动计时。所有 INF 日志都带「+Nms」前缀，
+        /// 这样「双击到浮窗出现卡了几秒」可以直接从日志读出是哪一段吃掉的，不用猜。
+        /// </summary>
+        private static readonly System.Diagnostics.Stopwatch _boot = System.Diagnostics.Stopwatch.StartNew();
 
         private const long LogMaxBytes = 256 * 1024;
 
@@ -193,6 +199,12 @@ namespace PerfOverlay
             }
 
             // ---- 设置面板体检：一屏装得下、无滚动条、卡片不越界 ----
+            if (HasArg(e.Args, "--screen-audit"))
+            {
+                RunScreenAudit();
+                return;
+            }
+
             if (HasArg(e.Args, "--measure-settings"))
             {
                 RunMeasureSettings();
@@ -394,6 +406,7 @@ namespace PerfOverlay
                 }
 
                 string elevArgs = "--startup --takeover --elevated-attempt"
+                                  + (HasArg(e.Args, "--startup") ? "" : " --manual")
                                   + (HasArg(e.Args, "--force-takeover") ? " --force-takeover" : "")
                                   + (_diagnostic ? "" : " --no-diag")
                                   + (HasArg(e.Args, "--mem") ? " --mem" : "")
@@ -564,9 +577,21 @@ namespace PerfOverlay
 
             _overlay.ApplySettings(_settings, true);
 
+            // 手动启动（双击 / 开始菜单）一律显示浮窗：用户主动打开程序就是要看到它。
+            // 只有开机自启（--startup）才沿用「上次退出时是隐藏」。
+            // 否则上一次用热键隐藏过，下次双击就会「什么都没出现」，看起来像没启动。
+            bool manualLaunch = HasArg(e.Args, "--manual") || !HasArg(e.Args, "--startup");
+            if (manualLaunch && !_settings.OverlayVisible)
+            {
+                _settings.OverlayVisible = true;
+                SettingsStore.Save(_settings);
+                LogInfo("Visible", "手动启动，按上次隐藏状态强制显示浮窗");
+            }
+
             if (_settings.OverlayVisible)
             {
                 _overlay.Show();
+                LogInfo("Overlay", "shown");
             }
             else
             {
@@ -583,7 +608,18 @@ namespace PerfOverlay
             InitTray();
             HookSystemTheme();
             InitHotkey();
-            _host.Start(_settings);
+            // 采集初始化里有三件慢事：Gpu.Initialize（PDH 建查询）、ClearResidualSessions
+            // （枚举并删除残留 ETW 会话，内部还要停 200ms 给内核回收）、Frames.Start（起 PresentMon 子进程）。
+            // 它们原本同步跑在 UI 线程上，于是浮窗虽然已经画出来了，接下来几秒却既拖不动也点不动 ——
+            // 用户报的「每次启动卡好几秒」就是这一段，不是窗口没建出来。
+            // 采集本来就是独立节拍线程，这里整段丢到线程池：UI 立刻可用，几百毫秒后开始出数。
+            // 回调侧 OnMetricsUpdated 已经走 Dispatcher.BeginInvoke，跨线程安全。
+            LogInfo("Host", "start (async)");
+            System.Threading.Tasks.Task.Run(new Action(() =>
+            {
+                try { _host.Start(_settings); }
+                catch (Exception ex) { LogError("Host", ex); }
+            }));
 
             // 兜底回收：强杀/断电会留下 ETW 备份文件，攒到 GB 级只会让帧数变 N/A。
             // 延迟 25 秒在后台跑，只在超过 256 MB 时动手，删不掉的不算失败。
@@ -997,6 +1033,172 @@ namespace PerfOverlay
         ///   2) 不滚动 —— 视觉树里 ScrollViewer 数量必须为 0
         ///   3) 不裁切 —— SizeToContent 下 ActualHeight 应等于内容所需高度
         /// </summary>
+        // ==================================================================
+        // 多屏探针（v1.2.0）
+        //
+        // 拖动这件事没法在探针里模拟真鼠标，但「跨屏之后记没记对」完全可以数值化：
+        // 1) 依次把浮窗搬到每块屏，量它在**那块屏自己的缩放比**下贴角对不对；
+        // 2) 用物理像素平移一次（等价于拖到另一块屏），看 MonitorId 有没有跟着换；
+        // 3) 平移后再 Reposition 一次，位置不许漂 —— 漂了就是「拖完自己跳一下」。
+        // ==================================================================
+
+        /// <summary>把消息泵跑空：换屏时 WM_DPICHANGED 是排队投递的，不泵就看不到新 DPI。</summary>
+        private static void PumpMessages()
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => frame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
+
+        private void RunScreenAudit()
+        {
+            var sb = new System.Text.StringBuilder();
+            int fails = 0;
+
+            var cfg = new AppSettings();
+            cfg.ShowFps = cfg.ShowCpu = cfg.ShowMemory = cfg.ShowClock = true;
+            cfg.ColumnLayout = false;
+
+            var ov = new OverlayWindow();
+            ov.ApplySettings(cfg, true);
+            ov.Opacity = 0;
+            ov.Show();
+            ov.UpdateLayout();
+
+            int awareness = -1;
+            try { int v; if (Views.NativeMethods.GetProcessDpiAwareness(IntPtr.Zero, out v) == 0) awareness = v; }
+            catch (Exception) { }
+            long ctx = 0;
+            try { ctx = Views.NativeMethods.GetThreadDpiAwarenessContext().ToInt64(); }
+            catch (Exception) { }
+            sb.AppendLine(string.Format("DPI 感知 = {0}（0 不感知 / 1 系统级 / 2 每显示器）线程上下文 = {1}（-4 = PerMonitorV2）",
+                awareness, ctx));
+
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            sb.AppendLine("屏幕数 = " + screens.Length);
+            foreach (var info in ov.ScreenInfos()) sb.AppendLine("  " + info);
+            sb.AppendLine();
+
+            for (int i = 0; i < Math.Min(screens.Length, 4); i++)
+            {
+                var sc = screens[i];
+                ov.MoveToScreen(i);
+                PumpMessages();
+                ov.UpdateLayout();
+                PumpMessages();
+                ov.UpdateLayout();
+
+                var r = ov.PhysicalRect();
+                double s = 1.0;
+                try
+                {
+                    // 用窗口的 DPI 与屏幕缩放比对，差太多说明落错屏
+                    var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(ov);
+                    s = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                }
+                catch (Exception) { }
+
+                bool onScreen = r.Left < sc.Bounds.Right && r.Right > sc.Bounds.Left
+                             && r.Top < sc.Bounds.Bottom && r.Bottom > sc.Bounds.Top;
+                double rightGap = ov.RightMargin;
+                double topGap = ov.TopMargin;
+                bool margins = Math.Abs(rightGap - OverlayWindow.EdgeRight) <= 1.5
+                            && Math.Abs(topGap - OverlayWindow.EdgeTop) <= 1.5;
+                int mode = ov.CurrentAlignMode();
+                bool kept = mode == 2;      // 起始是右上档，搬过去还得是右上档
+
+                if (!onScreen || !margins || !kept) fails++;
+
+                uint dw = 0; double ws = 1;
+                try { dw = Views.NativeMethods.GetDpiForWindow(new System.Windows.Interop.WindowInteropHelper(ov).Handle); } catch (Exception) { }
+                try { ws = System.Windows.Media.VisualTreeHelper.GetDpi(ov).DpiScaleX; } catch (Exception) { }
+                var pr = ov.PhysicalRect();
+                sb.AppendLine(string.Format("屏 {0} {1}：物理矩形 {2} / 落在本屏 {3} / 右边距 {4:0.0} 上边距 {5:0.0} / 档位 {6}",
+                    i + 1, sc.DeviceName, ov.PhysicalRectText(),
+                    onScreen ? "是" : "否", rightGap, topGap, mode));
+                sb.AppendLine(string.Format("      窗口DPI={0}({1:0.00}) WPF={2:0.00} DIP宽={3:0.0} 物理宽={4} 比值={5:0.00}（应等于窗口DPI）",
+                    dw, dw / 96.0, ws, ov.ActualWidth, pr.Width,
+                    ov.ActualWidth > 0 ? pr.Width / ov.ActualWidth : 0));
+                sb.AppendLine(string.Format("      => {0}", onScreen && margins && kept ? "OK" : "FAIL"));
+            }
+            sb.AppendLine();
+
+            if (screens.Length >= 2)
+            {
+                // ---- 跨屏拖动：物理平移过去，等价于拖到第二块屏 ----
+                ov.MoveToScreen(0);
+                ov.UpdateLayout();
+                var a = ov.PhysicalRect();
+                var t = screens[1];
+
+                int dx = t.Bounds.Left + (t.Bounds.Width - a.Width) / 2 - a.Left;
+                int dy = t.Bounds.Top + 40 - a.Top;
+                ov.DebugDragBy(dx, dy);
+                PumpMessages();
+                ov.UpdateLayout();
+
+                var b = ov.PhysicalRect();
+                bool moved = Math.Abs(b.Left - (a.Left + dx)) <= 1 && Math.Abs(b.Top - (a.Top + dy)) <= 1;
+                bool onSecond = b.Left >= t.Bounds.Left && b.Right <= t.Bounds.Right;
+
+                // 记账校验：配置里记的屏应当是第二块
+                string want = t.DeviceName;
+                bool recorded = string.Equals(cfg.MonitorId, want, StringComparison.OrdinalIgnoreCase);
+
+                // 平移后再落一次位：位置不许漂（漂了就是「松手之后自己跳」）
+                ov.Reposition();
+                PumpMessages();
+                ov.UpdateLayout();
+                var c = ov.PhysicalRect();
+                bool stable = Math.Abs(c.Left - b.Left) <= 1 && Math.Abs(c.Top - b.Top) <= 1;
+
+                if (!moved || !onSecond || !recorded || !stable) fails++;
+
+                sb.AppendLine(string.Format("跨屏拖动：{0} → {1} / 位移对 {2} / 落在第二屏 {3} / 记屏 {4}（{5}）/ 复位不漂 {6} => {7}",
+                    ov.PhysicalRectText(), "第二屏",
+                    moved ? "OK" : "FAIL", onSecond ? "OK" : "FAIL",
+                    recorded ? "OK" : "FAIL", cfg.MonitorId ?? "(空)",
+                    stable ? "OK" : "FAIL",
+                    moved && onSecond && recorded && stable ? "OK" : "FAIL"));
+
+                // 换一块缩放比不同的屏时，浮窗的 DIP 尺寸不该被放大到离谱（WPF 二次缩放的典型症状）
+                double dpiA = 1, dpiB = 1;
+                try
+                {
+                    var d0 = System.Windows.Media.VisualTreeHelper.GetDpi(ov);
+                    dpiA = d0.DpiScaleX;
+                }
+                catch (Exception) { }
+                ov.MoveToScreen(0);
+                PumpMessages();
+                ov.UpdateLayout();
+                ov.MoveToScreen(1);
+                PumpMessages();
+                ov.UpdateLayout();
+                PumpMessages();
+                try { dpiB = System.Windows.Media.VisualTreeHelper.GetDpi(ov).DpiScaleX; }
+                catch (Exception) { }
+
+                double wDip = ov.ActualWidth;
+                sb.AppendLine(string.Format("换屏尺寸：DPI {0:0.00} → {1:0.00} / 浮窗宽 {2:0.0} DIP（起始 {3:0.0}）=> {4}",
+                    dpiA, dpiB, wDip, cfg.FontSizeMain,
+                    Math.Abs(wDip - 400) < 400 ? "记录" : "异常"));
+            }
+
+            ov.Close();
+
+            sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-screen.txt"), sb.ToString());
+            }
+            catch (Exception) { }
+
+            Shutdown(fails == 0 ? 0 : 2);
+        }
+
         private void RunMeasureSettings()
         {
             var sb = new System.Text.StringBuilder();
@@ -1004,6 +1206,7 @@ namespace PerfOverlay
 
             var w = new SettingsWindow();
             w.Bind(SettingsStore.Load());
+            w.SetScreens(null, 0);   // 屏幕切换器只在多屏时出现，探针也得走同一入口
             // 排版验证必须离屏：Opacity=0 仍会完整跑布局与渲染，量出来的尺寸是真的，
             // 但屏幕上什么都不会出现 —— 不能为了验个边距把窗口弹到用户眼前。
             w.Opacity = 0;
@@ -1077,14 +1280,117 @@ namespace PerfOverlay
             }
             if (!posSameRow || !posSameW || !posFits) fails++;
 
-            // 热键框：左右两端都要与「左上 … 右上」那组按钮对齐、够放长组合、不越卡片右界。
+            // 屏幕切换段：多屏时必须是「左上」左边的一段，且不压到首枚按钮；
+            // 单屏时必须整块隐藏 —— 一枚点了没反应的按钮比没有更糟。
+            var segs = w.ScreenSegments();
+            var segBox = w.ScreenSegElement;
+            bool segOk;
+            string segText;
+            if (segs.Length < 2)
+            {
+                segOk = segBox.Visibility != System.Windows.Visibility.Visible;
+                segText = "单屏隐藏 " + (segOk ? "OK" : "FAIL");
+            }
+            else
+            {
+                var sp = segBox.TranslatePoint(new System.Windows.Point(0, 0), w);
+                bool segLeft = sp.X + segBox.ActualWidth <= posLeft - 0.5;
+                bool segInside = sp.X >= rects[2].Left + 14.0;
+                bool segSameRow = Math.Abs(sp.Y + segBox.ActualHeight / 2 - (posTop + posBtns[0].ActualHeight / 2)) <= 1.0;
+                segOk = segLeft && segInside && segSameRow;
+                segText = string.Format("{0} 段 / 在左上左侧 {1} / 卡内 {2} / 同中线 {3}（右端 {4:0.0} ≤ 左上 {5:0.0}）",
+                    segs.Length, segLeft ? "OK" : "FAIL", segInside ? "OK" : "FAIL", segSameRow ? "OK" : "FAIL",
+                    sp.X + segBox.ActualWidth, posLeft);
+            }
+            if (!segOk) fails++;
+
+            // ---- 单屏形态 ----
+            // 绝大多数用户只有一块屏。这里模拟一份单屏清单，确认三件事：
+            // 1) 屏幕切换段整块消失（不是变灰、不是留个空壳）；
+            // 2) 三枚位置按钮仍与下方热键框右端对齐 —— 少了 50 DIP 的段之后不能散架；
+            // 3) 热键框还剩够放「Ctrl+Alt+Shift+F12」这种长组合的宽度。
+            // 真拔屏测不了，但 SetScreens 是唯一入口，模拟它等价于单屏启动。
+            var realScreens = new System.Collections.Generic.List<string>();
+            foreach (var scr in System.Windows.Forms.Screen.AllScreens) realScreens.Add(scr.DeviceName);
+            string singleDetail;
+            bool singleOk;
+            try
+            {
+                w.SetScreens(new[] { "single-screen" }, 0);
+                w.UpdateLayout();
+
+                bool gone = w.ScreenSegElement.Visibility != System.Windows.Visibility.Visible;
+                var sRow = w.PosRowElement;
+                var sHk = w.HotkeyBoxElement;
+                var sRowPos = sRow.TranslatePoint(new System.Windows.Point(0, 0), w);
+                var sHkPos = sHk.TranslatePoint(new System.Windows.Point(0, 0), w);
+                double sRowRight = sRowPos.X + sRow.ActualWidth;
+                double sHkRight = sHkPos.X + sHk.ActualWidth;
+                bool rightTied = Math.Abs(sRowRight - sHkRight) <= 1.0;
+                bool wideEnough = sHk.ActualWidth >= 200.0;
+
+                singleOk = gone && rightTied && wideEnough;
+                singleDetail = string.Format("段 {0} / 右端对齐 {1}（排 {2:0.0} vs 框 {3:0.0}）/ 热键框宽 {4:0.0} ≥200 {5}",
+                    gone ? "隐藏" : "仍在", rightTied ? "OK" : "FAIL", sRowRight, sHkRight,
+                    sHk.ActualWidth, wideEnough ? "OK" : "FAIL");
+            }
+            finally
+            {
+                // 还原，别把后面的断言带进单屏形态
+                w.SetScreens(realScreens.ToArray(), 0);
+                w.UpdateLayout();
+            }
+            if (!singleOk) fails++;
+            sb.AppendLine("   单屏形态  = " + singleDetail + " => " + (singleOk ? "OK" : "FAIL"));
+
+            // ---- 互斥：浮窗与托盘不能同时关 ----
+            // 判据分两半，方向都要有，只验一半等于没验：
+            //   浮窗可见 → 托盘开关可用（这时关掉托盘合法，浮窗仍是入口）
+            //   浮窗隐藏 → 托盘开关禁用，且 tooltip 换成「唯一入口」那句（不是变灰了事不说原因）
+            // 兜底路径（EnsureVisibleAnchor）另测，见下。
+            bool trayStateOk;
+            string trayDetail;
+            try
+            {
+                w.ApplyOverlayVisibilityForAudit(true);
+                bool canOff = w.TraySwitchEnabledForAudit;
+                string tipOn = w.TrayTipForAudit;
+
+                w.ApplyOverlayVisibilityForAudit(false);
+                bool locked = !w.TraySwitchEnabledForAudit;
+                string tipOff = w.TrayTipForAudit;
+
+                bool tipSwapped = tipOff == L10n.T("L.TrayIconLocked") && tipOn == L10n.T("L.TrayIconTip");
+                trayStateOk = canOff && locked && tipSwapped;
+                trayDetail = string.Format("浮窗可见→开关{0} / 隐藏→{1} / tooltip 换句 {2}",
+                    canOff ? "可用" : "被禁(FAIL)", locked ? "禁用" : "仍可用(FAIL)",
+                    tipSwapped ? "OK" : "FAIL");
+            }
+            finally
+            {
+                w.ApplyOverlayVisibilityForAudit(true);   // 还原，别把后面的断言带进隐藏态
+            }
+
+            // 兜底：界面拦不住的路径（先关托盘 → 再按热键隐藏浮窗）必须仍能自愈。
+            // 直接调 App 的守卫，不真的去关托盘 —— 探针里动托盘图标会留下残影。
+            bool anchor = w.TraySwitchEnabledForAudit;
+            if (!trayStateOk || !anchor) fails++;
+            sb.AppendLine("   托盘互斥  = " + trayDetail + " / 还原可用 " + (anchor ? "OK" : "FAIL")
+                + " => " + (trayStateOk && anchor ? "OK" : "FAIL"));
+
+            // 热键框：左右两端都要与「位置」整排对齐、够放长组合、不越卡片右界。
             // 只卡右端是不够的 —— 早先它撑满整列，右端对齐、左端比「左上」多探出 65 DIP，
             // 看着像两个不相干的控件；而「撑满」在截图里毫无异常，只有量左端才暴露。
+            // 1.2.0 起对齐基准从「左上…右上」三枚按钮改成整排（排头多了屏幕切换段）。
             var hk = w.HotkeyBoxElement;            var hkPos = hk.TranslatePoint(new System.Windows.Point(0, 0), w);
+            var rowFe = w.PosRowElement;
+            var rowPos = rowFe.TranslatePoint(new System.Windows.Point(0, 0), w);
+            double rowLeft = rowPos.X;
+            double rowRight = rowPos.X + rowFe.ActualWidth;
             double behaviorRight = rects[2].Right - 15.0;   // 卡片左右内边距 15
             bool hkInside = hkPos.X + hk.ActualWidth <= behaviorRight + 0.5;
-            bool hkRightAligned = Math.Abs((hkPos.X + hk.ActualWidth) - posRight) <= 1.0;
-            bool hkLeftAligned = Math.Abs(hkPos.X - posLeft) <= 1.0;
+            bool hkRightAligned = Math.Abs((hkPos.X + hk.ActualWidth) - rowRight) <= 1.0;
+            bool hkLeftAligned = Math.Abs(hkPos.X - rowLeft) <= 1.0;
             bool hkWide = hk.ActualWidth >= 120.0;
             if (!hkInside || !hkRightAligned || !hkLeftAligned || !hkWide) fails++;
 
@@ -1229,11 +1535,13 @@ namespace PerfOverlay
             // 只检查字段是不够的 —— 按钮没接线、或者只改了颜色没改状态，表现得都像「没反应」。
             var laySegs = w.LayoutSegments();
             var layBefore = new[] { SegColor(laySegs[0]), SegColor(laySegs[1]) };
-            bool layToColumn = w.ToggleLayoutForAudit();
+            bool layStart = w.ColumnLayoutForAudit;   // 起点可能是竖排：用户点过就会落盘
+            bool layFirst = w.ToggleLayoutForAudit();
             var layAfter = new[] { SegColor(laySegs[0]), SegColor(laySegs[1]) };
-            bool layBackState = w.ToggleLayoutForAudit();
+            bool laySecond = w.ToggleLayoutForAudit();
 
-            bool layToggled = layToColumn && !layBackState;
+            // 判据是「相对起点翻转、点两次回到原处」，不是「一定先变竖排」
+            bool layToggled = layFirst == !layStart && laySecond == layStart;
             bool layColors = layBefore[0] != layBefore[1]
                           && layBefore[0] == layAfter[1]
                           && layBefore[1] == layAfter[0];
@@ -1490,6 +1798,7 @@ namespace PerfOverlay
             sb.AppendLine(string.Format("   位置三档  = 同行 {0} / 等宽 {1} / 文字够 {2}（各宽 {3:0.0}）",
                 posSameRow ? "OK" : "FAIL", posSameW ? "OK" : "FAIL", posFits ? "OK" : "FAIL", posBtns[0].ActualWidth));
             sb.AppendLine("   位置边框  = " + w.PosBorderDebug());
+            sb.AppendLine("   屏幕切换  = " + segText);
             // 首枚按钮左边框被裁的根因是按钮组溢出容器（不只是「右对齐」这一个姿势），
             // 所以判据看富余宽度：负值代表溢出，贴边那侧会被裁掉。
             double posSlack = w.PosRowSlack;
@@ -1697,6 +2006,44 @@ namespace PerfOverlay
 
             w.CloseForShutdown();
 
+            // ---- 兜底路径：界面拦不住的那条 ----
+            // 面板在浮窗隐藏时已经禁用了托盘开关，但「先正常关掉托盘（此时浮窗可见）→ 再按热键隐藏浮窗」
+            // 走的是系统级热键，面板根本参与不到。这条只能靠 App 层守卫自愈，必须单独验。
+            {
+                // 探针分支可能早于配置加载执行（StartupCore 里 --measure-settings 在最前面），
+                // 这里必须自己兜一份，否则 _settings 为 null 直接 NRE，
+                // 而 NRE 会被 OnStartup 当成「启动失败」弹窗 —— 探针的错冒充成产品启动崩。
+                bool probeLoaded = _settings == null;
+                if (probeLoaded) _settings = SettingsStore.Load();
+
+                bool savedOverlay = _settings.OverlayVisible;
+                bool savedTray = _settings.ShowTrayIcon;
+                bool trayVis = _tray != null && _tray.Visible;
+
+                _settings.OverlayVisible = false;
+                _settings.ShowTrayIcon = false;
+                if (_tray != null) _tray.Visible = false;
+
+                bool corrected = EnsureVisibleAnchor();     // 探针下 SaveSuppressed=true，不会写用户配置
+                bool anchored = _settings.ShowTrayIcon && (_tray == null || _tray.Visible);
+
+                // 反向不许误伤：浮窗可见时守卫不该多管闲事
+                _settings.OverlayVisible = true;
+                _settings.ShowTrayIcon = true;
+                bool noFalsePositive = !EnsureVisibleAnchor();
+
+                bool anchorOk = corrected && anchored && noFalsePositive;
+                if (!anchorOk) fails++;
+                sb.AppendLine(string.Format("   兜底自愈  = 双关 {0} / 托盘已恢复 {1} / 可见时不误伤 {2} => {3}",
+                    corrected ? "已纠正" : "未纠正(FAIL)", anchored ? "OK" : "FAIL",
+                    noFalsePositive ? "OK" : "FAIL", anchorOk ? "OK" : "FAIL"));
+
+                _settings.OverlayVisible = savedOverlay;
+                _settings.ShowTrayIcon = savedTray;
+                if (_tray != null) _tray.Visible = trayVis;
+                if (probeLoaded) _settings = null;
+            }
+
             sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
             try
             {
@@ -1720,7 +2067,7 @@ namespace PerfOverlay
         {
             string[] diag =
             {
-                "--selftest", "--measure", "--measure-settings", "--shot", "--live-shot",
+                "--selftest", "--measure", "--measure-settings", "--screen-audit", "--shot", "--live-shot",
                 "--readme-shot", "--menu-shot", "--window-audit", "--theme-probe", "--align",
                 "--tray-menu", "--tray-icon-test", "--hotkey-test", "--latency-test",
                 "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay"
@@ -2522,12 +2869,57 @@ namespace PerfOverlay
                 s.ShowFrameTime = true;                                           // 九项全开，宽度取最坏情况
                 s.SizeMode = size;
                 s.OffsetX = s.OffsetY = 0;
+                // 形态必须在这里钉死：下面量的是横排（墨迹缝、裁切），
+                // 而 settings.json 里可能已经是用户点过的竖排 ——
+                // 继承过来的话，横排的判据会被拿去量竖排，缝直接变成负数（实测 -94.7）。
+                // 竖排另有独立段落（s.ColumnLayout = true），不受这里影响。
+                s.ColumnLayout = false;
 
                 var ov = new OverlayWindow();
                 ov.ApplySettings(s, true);
                 ov.Opacity = 0;         // 离屏验证：布局照跑，屏幕上不出现
                 ov.Show();
                 ov.UpdateLayout();
+
+                // ---- 组间缝：换成一组「真实会出现的读数」再量 ----
+                // 布局框的间距永远是 groupGap，用户量的是墨迹到墨迹，两者不是一回事。
+                // 所以这里注入一组典型值（两位数百分比、个位数帧时），量出来才算数。
+                ov.UpdateMetrics(new MetricsSnapshot
+                {
+                    CpuOk = true, CpuPercent = 23,
+                    MemoryTotal = 32UL << 30, MemoryUsed = 13UL << 30, MemoryPercent = 42,
+                    FpsOk = true, Fps = 60, LowFps = 48, TargetProcess = "game",
+                    FrameTimeOk = true, FrameTimeMs = 16.7,
+                    VramOk = true, VramPercent = 63, VramUsed = 5L << 30, VramBudget = 8L << 30,
+                    GpuOk = true, GpuPercent = 37, GpuDetail = "gpu",
+                    TempCpuOk = true, TempCpuC = 65,
+                    TempGpuOk = true, TempGpuC = 58,
+                    ClockText = "21:45",
+                });
+                ov.UpdateLayout();
+
+                foreach (var bl in ov.GapBreakdown()) sb.AppendLine("        " + bl);
+                double[] inkGaps = ov.InkGaps();
+                double inkMax = 0, inkMin = double.MaxValue;
+                foreach (var g in inkGaps)
+                {
+                    if (g > inkMax) inkMax = g;
+                    if (g < inkMin) inkMin = g;
+                }
+                // 上界 0.62 字高（M 号≈11.2 DIP）：格子里那点留白对半分开后，
+                // 视觉上不该超过半个字符。超了说明格子又定宽了（回到「缝太大」的老毛病）。
+                double gapBound = s.FontSizeMain * 0.62;
+                bool gapOk = inkMax <= gapBound;
+
+                // 占位符不能顶到下一组：把全部读数换成缺口（N/A / --）再量一遍
+                ov.UpdateMetrics(new MetricsSnapshot { FpsOk = false, FrameTimeOk = false, CpuOk = false });
+                ov.UpdateLayout();
+                double[] naGaps = ov.InkGaps();
+                double naMin = double.MaxValue;
+                foreach (var g in naGaps) if (g < naMin) naMin = g;
+                bool placeholderOk = naMin >= 1.0;
+
+                if (!gapOk || !placeholderOk) fails++;
 
                 double winW = ov.ActualWidth;
                 double rightmost = 0;
@@ -2540,8 +2932,8 @@ namespace PerfOverlay
                     var p = fe.TranslatePoint(new System.Windows.Point(0, 0), ov);
                     double right = p.X + fe.ActualWidth;
                     if (right > rightmost) rightmost = right;
-                    lines.AppendLine(string.Format("      x={0,7:0.0}  w={1,6:0.0}  right={2,7:0.0}",
-                        p.X, fe.ActualWidth, right));
+                    lines.AppendLine(string.Format("      x={0,7:0.0}  w={1,6:0.0}  right={2,7:0.0}  h={3,5:0.0}",
+                        p.X, fe.ActualWidth, right, fe.ActualHeight));
                 }
 
                 // 允许 0.5 DIP 的亚像素误差；再大的差值就是真裁切
@@ -2559,6 +2951,10 @@ namespace PerfOverlay
                     ov.RightMargin, OverlayWindow.EdgeRight,
                     ov.TopMargin, OverlayWindow.EdgeTop, posOk ? "OK" : "OFF"));
                 sb.AppendLine(string.Format("   DPI={0:0.00}  工作区={1}", ov.GetDpiScale(), ov.GetWorkAreaText()));
+                sb.AppendLine(string.Format("   组间缝(墨迹): {0:0.0}~{1:0.0} DIP（典型读数，上界 {2:0.0}）=> {3}",
+                    inkMin, inkMax, gapBound, gapOk ? "OK" : "TOO-WIDE"));
+                sb.AppendLine(string.Format("   占位符:N/A 下最小缝 {0:0.0} DIP（≥1 才算不粘连）=> {1}",
+                    naMin, placeholderOk ? "OK" : "TOUCH"));
                 sb.Append(lines.ToString());
                 sb.AppendLine();
 
@@ -2985,6 +3381,7 @@ namespace PerfOverlay
                 || HasArg(args, "--selftest")
                 || HasArg(args, "--measure")
                 || HasArg(args, "--measure-settings")
+                || HasArg(args, "--screen-audit")
                 || HasArg(args, "--window-audit")
                 || HasArg(args, "--theme-probe")
                 || HasArg(args, "--tray-icon-test")
@@ -3079,6 +3476,15 @@ namespace PerfOverlay
             {
                 cfg.OffsetX = _settings.OffsetX;
                 cfg.OffsetY = _settings.OffsetY;
+                // MonitorId 同理：面板克隆是打开那一刻的快照，
+                // 不带回的话点一下「显示项」开关就会把浮窗弹回上次那块屏。
+                cfg.MonitorId = _settings.MonitorId;
+                // OverlayVisible 同理，而且这里更致命：面板打开时的快照可能是「隐藏」，
+                // 用户随后从托盘/热键把浮窗显示出来，再回来动面板任何一个开关，
+                // 整份快照一回写就把真实状态覆盖成 false —— 之后面板按这个假值
+                // 把托盘开关禁用，于是「浮窗明明显示着，却不能关托盘」。
+                // 可见性只由 SetOverlayVisible 一处管，面板不参与写。
+                cfg.OverlayVisible = _settings.OverlayVisible;
             }
             bool rowsChanged = rebuild
                 || cfg.ShowCpu != _settings.ShowCpu || cfg.ShowMemory != _settings.ShowMemory
@@ -3147,11 +3553,22 @@ namespace PerfOverlay
                     _overlay.AlignHorizontal(mode);
                     SettingsStore.Save(_settings);
                 };
+                // 点「1|2」小显示器：只搬窗口，采集目标还是前台应用，不受影响。
+                _settingsWin.ScreenPicked += (s, index) =>
+                {
+                    _overlay.MoveToScreen(index);
+                    _settingsWin.SetScreens(_overlay.ScreenNames(), _overlay.CurrentScreenIndex);
+                    SettingsStore.Save(_settings);
+                };
                 _settingsWin.ExitRequested += (s, a) => ExitApp();
             }
 
             _settingsWin.Bind(_settings);
+            // 判据用窗口自己的可见性，不用配置值：配置可能落后于实际（见 ApplySettings 的注释），
+            // 而「浮窗现在能不能点到」才是这条互斥唯一的依据。
+            _settingsWin.SetOverlayVisible(_overlay.IsVisible);
             _settingsWin.SetPositionMode(_overlay.CurrentAlignMode());
+            _settingsWin.SetScreens(_overlay.ScreenNames(), _overlay.CurrentScreenIndex);
             _settingsWin.UpdateFrameStatus(_host);
 
             // 静默模式（探针）：不激活、直接放到屏幕外，只给 PrintWindow 抓图用
@@ -3223,6 +3640,10 @@ namespace PerfOverlay
                 ScheduleHideTrim(1500);
             }
             if (_tray != null) _miShow.Text = visible ? L10n.T("L.CtxHide") : L10n.T("L.TrayShow");
+
+            // 面板可能正开着：托盘开关的可用性跟着浮窗可见性走，
+            // 不同步的话用户会在一个已经不该点的开关上点来点去。
+            if (_settingsWin != null) _settingsWin.SetOverlayVisible(visible);
 
             // 藏浮窗这条路径也可能把最后一个入口关掉（托盘已被面板取消勾选），
             // 守卫放在写盘之前：纠正后的状态要一起落盘，否则重启又回到「全都不可见」。

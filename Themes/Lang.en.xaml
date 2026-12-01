@@ -47,8 +47,8 @@
     <sys:String x:Key="L.RefreshInterval">Refresh</sys:String>
     <sys:String x:Key="L.Opacity">Opacity</sys:String>
     <sys:String x:Key="L.TextColor">Text color</sys:String>
-    <sys:String x:Key="L.ThresholdTip">An item turns red when it exceeds its limit: CPU ≥80°C · GPU ≥80°C · VRAM ≥90% · RAM ≥90%. Resets when back to normal; unknown values are never flagged.</sys:String>
-    <sys:String x:Key="L.ThresholdWhat">When does it turn red</sys:String>
+    <sys:String x:Key="L.ThresholdTip">Value turns red at CPU / GPU ≥ 80 °C or VRAM / RAM usage ≥ 90%; restores when it drops; invalid readings are never flagged.</sys:String>
+    <sys:String x:Key="L.ThresholdWhat">Threshold alerts</sys:String>
     <sys:String x:Key="L.ColorWhite">White</sys:String>
     <sys:String x:Key="L.ColorYellow">Yellow</sys:String>
     <sys:String x:Key="L.ColorCyan">Cyan</sys:String>
@@ -68,11 +68,13 @@
     <sys:String x:Key="L.StartupTip">For the current user, starts after sign-in</sys:String>
     <sys:String x:Key="L.TrayIcon">Tray icon</sys:String>
     <sys:String x:Key="L.TrayIconTip">A way back after the overlay is hidden; cannot be off while the overlay is also off</sys:String>
-    <sys:String x:Key="L.KeepOneVisible">Overlay and tray icon cannot both be hidden — the tray icon has been kept</sys:String>
+    <sys:String x:Key="L.KeepOneVisible">Overlay and tray icon cannot both be hidden. The tray icon was restored — otherwise no entry point would remain.</sys:String>
+    <sys:String x:Key="L.TrayIconLocked">Overlay is hidden: the tray icon is the only way back. Show the overlay first.</sys:String>
     <sys:String x:Key="L.PosLabel">Position</sys:String>
     <sys:String x:Key="L.PosLeft">Left</sys:String>
     <sys:String x:Key="L.PosCenter">Center</sys:String>
     <sys:String x:Key="L.PosRight">Right</sys:String>
+    <sys:String x:Key="L.ScreenSwitchTip">Switch to monitor {0}</sys:String>
     <sys:String x:Key="L.HotkeyLabel">Toggle hotkey</sys:String>
     <sys:String x:Key="L.HotkeyTip">Click, then press a key combination. Esc cancels, Backspace clears</sys:String>
     <sys:String x:Key="L.HotkeyNone">Not set</sys:String>

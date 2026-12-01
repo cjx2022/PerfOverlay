@@ -14,6 +14,9 @@ namespace PerfOverlay.Views
         // 那一刻其它控件还没构造出来，Collect() 必然 NRE。
         private bool _loading = true;
         private bool _allowClose;
+        /// <summary>浮窗此刻是否可见。托盘开关的可用性由它决定（互斥约束）。
+        /// 默认 true：面板被单独构造（探针、配图）时不能一上来就是灰的。</summary>
+        private bool _overlayVisible = true;
         /// <summary>采集端引用，只用来查 CT 状态和装完驱动后重新探测。</summary>
         private MonitorHost _host;
         /// <summary>配图模式：状态行与按钮改成固定值，避免截图带上本机真实状态。</summary>
@@ -42,6 +45,8 @@ namespace PerfOverlay.Views
         public event EventHandler<AppSettings> SettingsChanged;
         /// <summary>0=左上 1=中上 2=右上。参数是选中的档位。</summary>
         public event EventHandler<int> PositionPicked;
+        /// <summary>参数是目标屏幕序号（0 基）。</summary>
+        public event EventHandler<int> ScreenPicked;
         public event EventHandler ExitRequested;
 
         public SettingsWindow()
@@ -137,6 +142,9 @@ namespace PerfOverlay.Views
 
         /// <summary>诊断用：位置按钮组必须左对齐，右对齐会裁掉首枚按钮的左边框。</summary>
         public System.Windows.HorizontalAlignment PosRowAlignment { get { return PosRow.HorizontalAlignment; } }
+
+        /// <summary>诊断用：整排「位置」行（含最左边的屏幕切换段）。</summary>
+        public System.Windows.FrameworkElement PosRowElement { get { return PosRow; } }
 
         /// <summary>诊断用：「文字颜色 / Text color」文字末尾到第一个色块左边缘的间距。</summary>
         public double ColorLabelGap()
@@ -297,6 +305,10 @@ namespace PerfOverlay.Views
         /// 诊断用：走真实点击链路切一次横/竖排，返回切换后的形态。
         /// 必须点真控件 —— 直接改字段测不出「按钮有没有接线」。
         /// </summary>
+        /// <summary>诊断用：当前形态（true = 竖排）。探针要先读它，不能假设一定是横排 ——
+        /// 用户点过竖排之后 settings.json 里就是 true，硬假设横排会把正常的切换判成 FAIL。</summary>
+        public bool ColumnLayoutForAudit { get { return _layoutColumn; } }
+
         public bool ToggleLayoutForAudit()
         {
             OnLayoutClick(BtnLayout, new RoutedEventArgs());
@@ -423,10 +435,54 @@ namespace PerfOverlay.Views
             // 以注册表实际状态为准：用户可能在别处删过启动项
             ChkStartup.IsChecked = StartupHelper.IsEnabled;
 
+            _overlayVisible = _s.OverlayVisible;
             _loading = false;
             RefreshPrivilegeUi();
             RefreshLangUi();
             RefreshLayoutUi();
+            ApplyTrayLock();
+        }
+
+        /// <summary>
+        /// 互斥约束：浮窗隐藏时，托盘图标是唯一入口，开关不允许关。
+        ///
+        /// 以前只在 App 层做「两个都关了就把托盘再打开」的兜底 ——
+        /// 面板上勾选会被 Bind 重刷弹回去，用户看到的是「点了没反应」，
+        /// 而不是「这里不允许」。现在把约束放到界面本身：开关灰掉 + tooltip 说明原因。
+        /// 兜底仍然保留，覆盖「配置被手改」和「先关托盘再按热键」这两条界面拦不住的路径。
+        /// </summary>
+        private void ApplyTrayLock()
+        {
+            // RefreshLangUi 在 XAML 解析期也可能被调到（语言事件先于控件构造完成），
+            // 那时 ChkTray 还是 null —— 判空放这里，比在每个调用点加条件可靠。
+            if (ChkTray == null) return;
+            bool overlayVisible = _overlayVisible;
+            ChkTray.IsEnabled = overlayVisible;
+            ChkTray.ToolTip = L10n.T(overlayVisible ? "L.TrayIconTip" : "L.TrayIconLocked");
+        }
+
+        /// <summary>
+        /// 浮窗可见性变了（面板开着时按热键、点托盘菜单都会走到这里）。
+        /// 不刷新的话，面板上的托盘开关还停在打开前的状态，用户会在一个已经失效的开关上点来点去。
+        /// </summary>
+        public void SetOverlayVisible(bool visible)
+        {
+            _overlayVisible = visible;
+            if (!IsLoaded) return;
+            ApplyTrayLock();
+        }
+
+        /// <summary>诊断用：托盘开关此刻是否可操作。</summary>
+        public bool TraySwitchEnabledForAudit { get { return ChkTray.IsEnabled; } }
+
+        /// <summary>诊断用：托盘开关当前的 tooltip 文案（随可见性在两句之间切换）。</summary>
+        public string TrayTipForAudit { get { return ChkTray.ToolTip == null ? "" : ChkTray.ToolTip.ToString(); } }
+
+        /// <summary>诊断用：把浮窗可见性状态灌进面板（等价于浮窗被隐藏/显示）。</summary>
+        public void ApplyOverlayVisibilityForAudit(bool visible)
+        {
+            SetOverlayVisible(visible);
+            ApplyTrayLock();
         }
 
         /// <summary>
@@ -720,6 +776,9 @@ namespace PerfOverlay.Views
             TxtLangZh.Foreground = Res(en ? "TextHint" : "AccentText");
             TxtLangEn.Foreground = Res(en ? "AccentText" : "TextHint");
             if (BtnLang != null) BtnLang.ToolTip = L10n.T("L.LangSwitchTip");
+            // 托盘开关的 tooltip 由代码赋值（要按可见性在两句话之间换），
+            // 不吃 DynamicResource —— 语言切了必须在这里重赋一次，否则一直挂着旧语言那句。
+            ApplyTrayLock();
             RefreshProductTag();
         }
 
@@ -976,6 +1035,142 @@ namespace PerfOverlay.Views
             SetPositionMode(mode);
             var h = PositionPicked;
             if (h != null) h(this, mode);
+        }
+
+        // ==================================================================
+        // 屏幕切换（「左上」左边那枚小显示器）
+        //
+        // 为什么要有它：靠拖把浮窗挪到副屏，在混合 DPI 下最难做对，也最难用 ——
+        // 用户想要的是「去 2 号屏」这个动作，不是一次精确拖拽。
+        // 段数按实际屏数生成，单屏时整块隐藏（一枚按钮点了没反应比没有更糟）。
+        // ==================================================================
+
+        private string[] _screens = new string[0];
+
+        /// <summary>诊断用：切换器本体与它的各段按钮。</summary>
+        public FrameworkElement ScreenSegElement { get { return ScreenSeg; } }
+
+        public FrameworkElement[] ScreenSegments()
+        {
+            var list = new System.Collections.Generic.List<FrameworkElement>();
+            foreach (object c in ScreenHost.Children)
+            {
+                var fe = c as FrameworkElement;
+                if (fe != null) list.Add(fe);
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>按实际屏数重建切换器；current 是浮窗现在停在第几块（0 基）。</summary>
+        public void SetScreens(string[] names, int current)
+        {
+            // 面板要能自己撑住：探针、单测都会直接建面板，不会先问浮窗要屏幕清单。
+            if (names == null || names.Length == 0) names = QueryScreens();
+            _screens = names ?? new string[0];
+
+            // 超过 4 块屏就不再堆按钮了：4 段已经是这排能放下的上限，
+            // 再多就溢出卡片。第 5 块屏及以后仍可以拖过去，只是这里不列。
+            int count = Math.Min(_screens.Length, 4);
+
+            ScreenHost.Children.Clear();
+            ScreenSeg.Visibility = count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+            if (count < 2) return;
+
+            for (int i = 0; i < count; i++) ScreenHost.Children.Add(BuildScreenSegment(i, i == current));
+        }
+
+        private static string[] QueryScreens()
+        {
+            try
+            {
+                var list = new System.Collections.Generic.List<string>();
+                foreach (var sc in System.Windows.Forms.Screen.AllScreens) list.Add(sc.DeviceName);
+                return list.ToArray();
+            }
+            catch (Exception) { return new string[0]; }
+        }
+
+        private System.Windows.Controls.Button BuildScreenSegment(int index, bool current)
+        {
+            Brush fg = Res(current ? "AccentText" : "TextHint");
+
+            var btn = new System.Windows.Controls.Button
+            {
+                Style = (Style)FindResource("ScreenSegButton"),
+                Tag = index,
+                Content = MonitorGlyph(index + 1, fg, current),
+                ToolTip = L10n.F("L.ScreenSwitchTip", index + 1),
+            };
+            if (current) btn.Background = Res("AccentSoft");
+            btn.Click += OnScreenPicked;
+            return btn;
+        }
+
+        /// <summary>
+        /// 小显示器图标：屏幕框里写着屏号，底下两根线当支架。
+        /// 不用字体里的符号（🖥 / ▣）：那些字符在精简系统上会缺字形，
+        /// 缺字形时 WPF 会回落到别的字体，尺寸和基线全变。
+        /// </summary>
+        private static FrameworkElement MonitorGlyph(int number, Brush fg, bool current)
+        {
+            var g = new System.Windows.Controls.Grid { Width = 16, Height = 14 };
+            g.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new GridLength(10.5) });
+            g.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new GridLength(1.8) });
+            g.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new GridLength(1.2) });
+
+            var screen = new System.Windows.Controls.Border
+            {
+                BorderBrush = fg,
+                BorderThickness = new Thickness(current ? 1.4 : 1.0),
+                CornerRadius = new CornerRadius(2),
+                VerticalAlignment = VerticalAlignment.Top,
+            };
+            var num = new System.Windows.Controls.TextBlock
+            {
+                Text = number.ToString(),
+                FontSize = 7.5,
+                Foreground = fg,
+                FontWeight = current ? FontWeights.Bold : FontWeights.Normal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+            };
+            screen.Child = num;
+            System.Windows.Controls.Grid.SetRow(screen, 0);
+
+            var stand = new System.Windows.Controls.Border
+            {
+                Width = 1.4,
+                Background = fg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            System.Windows.Controls.Grid.SetRow(stand, 1);
+
+            var foot = new System.Windows.Controls.Border
+            {
+                Width = 7,
+                Height = 1.2,
+                Background = fg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+            };
+            System.Windows.Controls.Grid.SetRow(foot, 2);
+
+            g.Children.Add(screen);
+            g.Children.Add(stand);
+            g.Children.Add(foot);
+            return g;
+        }
+
+        private void OnScreenPicked(object sender, RoutedEventArgs e)
+        {
+            var btn = sender as System.Windows.Controls.Button;
+            if (btn == null || _loading) return;
+            int index = btn.Tag is int ? (int)btn.Tag : 0;
+
+            var h = ScreenPicked;
+            if (h != null) h(this, index);
         }
 
         // ==================================================================
