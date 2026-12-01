@@ -232,13 +232,31 @@ namespace PerfOverlay.Views
 
             if (rebuildRows)
             {
-                BuildGroups();
+                // 重建会换宽度。SizeToContent 让窗口以左上角为锚往右长，
+                // 所以贴右边的浮窗会被顶出屏幕 —— 必须重算 Left。
+                double oldW = ActualWidth > 0 ? ActualWidth : Width;
+                double oldLeft = double.IsNaN(Left) ? 0 : Left;
 
-                // 开关显示项 = 行重建 = 宽度变。SizeToContent 固定左上角往右长，
-                // 贴角的浮窗会被顶出屏幕外。语义上开关等价于「重新点一次当前
-                // 位置按钮」：拖过的自定义位置不保留（档位 -1 时回默认右上）。
+                BuildGroups();
                 UpdateLayout();
-                if (mode > -2) AlignHorizontal(mode < 0 ? 2 : mode);
+
+                if (mode > -2)
+                {
+                    if (mode >= 0)
+                    {
+                        // 落在左上/中上/右上三档之一：重新贴一次该档，宽度变了也还是贴在那
+                        AlignHorizontal(mode);
+                    }
+                    else
+                    {
+                        // 自定义位置（拖过的）：**保留**它，只把右边缘钉住。
+                        // 1.0.x 的做法是一律回右上档，等于「点一下显示项开关就把你拖的位置弄丢」；
+                        // 横/竖排切换更明显 —— 用户按的是形态，位置不该跟着变。
+                        double newW = ActualWidth > 0 ? ActualWidth : oldW;
+                        Left = oldLeft + (oldW - newW);
+                        SyncOffsetFromPosition();
+                    }
+                }
             }
 
             ApplyWindowStyle();

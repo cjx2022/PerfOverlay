@@ -2689,6 +2689,37 @@ namespace PerfOverlay
                 sb.AppendLine();
 
                 gv.Close();
+
+                // ---- 切形态不许丢位置 ----
+                // 拖到自定义位置的浮窗，用户点「竖排」只是换形态，位置不该跟着变。
+                // 判据：右边缘在切换前后保持不动（宽度变了，右边缘不动 = 左边缘按需左移/右移）。
+                var ps = SettingsStore.Load();
+                ps.ShowFps = ps.ShowCpu = ps.ShowMemory = true;
+                ps.ShowClock = false;
+                ps.ColumnLayout = false;
+                ps.OffsetX = -180;   // 明显不是三档（左上/中上/右上）的自定义位置
+                ps.OffsetY = 40;
+
+                var pv = new OverlayWindow();
+                pv.ApplySettings(ps, true);
+                pv.Opacity = 0;
+                pv.Show();
+                pv.UpdateLayout();
+                double rightBefore = pv.Left + pv.ActualWidth;
+
+                ps.ColumnLayout = true;
+                pv.ApplySettings(ps, true);
+                pv.UpdateLayout();
+                double rightAfter = pv.Left + pv.ActualWidth;
+
+                bool keepRight = Math.Abs(rightBefore - rightAfter) <= 1.0;
+                if (!keepRight) fails++;
+
+                sb.AppendLine(string.Format("   切形态保位: 右边缘 {0:0.0} → {1:0.0}（差 {2:0.0}）=> {3}",
+                    rightBefore, rightAfter, rightAfter - rightBefore, keepRight ? "OK" : "FAIL"));
+                sb.AppendLine();
+
+                pv.Close();
             }
 
             sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
