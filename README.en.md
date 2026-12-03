@@ -75,7 +75,9 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 2. Run it. First launch asks for administrator once (needed for frame capture).
 3. The overlay appears in the top-right corner. Double-click it, or click the tray icon, to open the control panel.
 
-Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are unpacked to `%LOCALAPPDATA%\PerfOverlay\bin\{version}\`. A `tools\PresentMon.exe` next to the exe takes priority. To uninstall, delete those two folders and the exe.
+Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are unpacked to `%LOCALAPPDATA%\PerfOverlay\bin\{version}\`; update staging files go to `%LOCALAPPDATA%\PerfOverlay\update\`. A `tools\PresentMon.exe` next to the exe takes priority. To uninstall, delete those three folders and the exe.
+
+**Updates**　When *Version & updates* finds a newer release, *Update now* downloads it, verifies it against the SHA-256 published in the release, replaces the running executable and restarts. If the new build fails to start, the previous file is restored.
 
 **Compatibility**　PerMonitorV2 DPI aware — corner snapping and font sizes match at 125% / 150% · works on the primary monitor's work area and avoids the taskbar · portable, writes nothing to system folders and installs no service
 
