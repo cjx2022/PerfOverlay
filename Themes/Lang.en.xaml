@@ -136,6 +136,8 @@
     <sys:String x:Key="L.UpdPlanInvalid">The install record is damaged; replacing was aborted.</sys:String>
     <sys:String x:Key="L.UpdReplaceFailed">Could not replace the file: {0}</sys:String>
     <sys:String x:Key="L.UpdLaunchFailed">The new version did not start: {0}</sys:String>
+    <sys:String x:Key="L.UpdNameTaken">A file named {0} already exists here; nothing was replaced.</sys:String>
+    <sys:String x:Key="L.UpdUpdaterCopy">Could not prepare the updater: {0}</sys:String>
     <sys:String x:Key="L.CpuTempTitle">CPU temperature</sys:String>
     <sys:String x:Key="L.DrvElevateHead">Driver ready — administrator rights needed</sys:String>
     <sys:String x:Key="L.DrvElevateBody">PawnIO's device object only allows SYSTEM and Administrators (the ACL is fixed in the INF), so reading CPU temperature requires running this app as administrator.&#x0a;&#x0a;The app already tries to elevate once at startup; you only end up here if that was declined or never happened. Use the button below to restart — all overlay settings are kept.</sys:String>

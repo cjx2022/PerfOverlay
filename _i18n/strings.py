@@ -200,6 +200,9 @@ STRINGS = [
                         "The install record is damaged; replacing was aborted."),
     ("UpdReplaceFailed","替换文件失败：{0}",               "Could not replace the file: {0}"),
     ("UpdLaunchFailed", "新版启动失败：{0}",               "The new version did not start: {0}"),
+    ("UpdNameTaken",    "程序目录里已有同名文件 {0}，未替换任何文件。",
+                        "A file named {0} already exists here; nothing was replaced."),
+    ("UpdUpdaterCopy",  "无法准备更新程序：{0}",             "Could not prepare the updater: {0}"),
 
     # ---------------- CPU 温度驱动窗 ----------------
     ("CpuTempTitle",    "CPU 温度",                      "CPU temperature"),

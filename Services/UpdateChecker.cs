@@ -159,7 +159,8 @@ namespace PerfOverlay.Services
                     req.Timeout = timeoutMs;
                     req.ReadWriteTimeout = timeoutMs;
                     req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                    if (attempt == 1) req.Proxy = null;   // 第二次绕开系统代理
+                    // 第一次用系统/注册表里的代理，第二次直连（API 域名直连通常可用）
+                    req.Proxy = attempt == 0 ? (ResolveProxy() ?? WebRequest.DefaultWebProxy) : null;
 
                     using (var resp = (HttpWebResponse)req.GetResponse())
                     using (var stream = resp.GetResponseStream())
@@ -178,6 +179,95 @@ namespace PerfOverlay.Services
                 }
             }
             throw first;
+        }
+
+        /// <summary>
+        /// 显式构造系统代理。
+        ///
+        /// 不能只靠 HttpWebRequest 的默认代理：它走 WinINET 的「Internet 选项」，
+        /// 在没有交互式会话的进程里经常读到空值，于是请求直连出去 ——
+        /// 实测表现为「明明挂着 Clash，程序却连 20.247.166.64 然后超时」。
+        /// 这里直接读注册表里的 Enable/Server，拿到就用；读不到才退回默认。
+        /// </summary>
+        private static IWebProxy ResolveProxy(bool ignoreEnabledFlag = false)
+        {
+            try
+            {
+                const string key = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key, false))
+                {
+                    if (k == null) return null;
+                    string server = k.GetValue("ProxyServer") as string;
+                    if (string.IsNullOrEmpty(server)) return null;
+                    if (!ignoreEnabledFlag)
+                    {
+                        object enabled = k.GetValue("ProxyEnable");
+                        if (enabled == null || Convert.ToInt32(enabled) == 0) return null;
+                    }
+
+                    // "127.0.0.1:7897" 或 "http=...;https=..." 两种常见写法
+                    string host = server;
+                    if (server.IndexOf('=') >= 0)
+                    {
+                        host = "";
+                        foreach (var part in server.Split(';'))
+                        {
+                            int eq = part.IndexOf('=');
+                            if (eq <= 0) continue;
+                            string scheme = part.Substring(0, eq).Trim();
+                            if (scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
+                                || scheme.Equals("http", StringComparison.OrdinalIgnoreCase))
+                            {
+                                host = part.Substring(eq + 1).Trim();
+                                if (scheme.Equals("https", StringComparison.OrdinalIgnoreCase)) break;
+                            }
+                        }
+                    }
+                    if (string.IsNullOrEmpty(host)) return null;
+                    if (host.IndexOf("://", StringComparison.Ordinal) < 0) host = "http://" + host;
+                    return new WebProxy(host, false);
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>
+        /// 丢掉这个 URL 上缓存的连接与 DNS 结果，让下一次重试重新解析。
+        ///
+        /// GitHub 在国内 DNS 会返回多个地址，其中有些连不通。.NET 会把解析结果
+        /// 按 ServicePoint 缓存（默认约 2 分钟），于是「第一次解析到坏 IP」会让
+        /// 后面几次重试全部打到同一个坏 IP 上——重试等于没重试。
+        /// CloseConnectionGroup 会让下一次请求新建连接；DNS 则由清空
+        /// ServicePointManager 的解析缓存兜住。
+        /// </summary>
+        private static void DropCachedConnection(string url)
+        {
+            try
+            {
+                // 空组名 = 默认连接组：把这条 URL 上的空闲连接全部关掉，
+                // 下一次请求会重新建连、重新解析。
+                var sp = ServicePointManager.FindServicePoint(new Uri(url));
+                if (sp != null) sp.CloseConnectionGroup("");
+            }
+            catch (Exception) { }
+            try
+            {
+                // 让下一次解析不吃缓存（不依赖反射改私有字段：设 0 等于「立即过期」）
+                ServicePointManager.DnsRefreshTimeout = 0;
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>失败留痕：更新走不通时，事后只能靠这一行判断卡在哪一层。</summary>
+        private static void LogWarn(string stage, string message)
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-error.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                    + " [WRN][" + stage + "] " + message + Environment.NewLine, new UTF8Encoding(false));
+            }
+            catch (Exception) { }
         }
 
         private static void LogDirectFallback(string url)
@@ -330,10 +420,12 @@ namespace PerfOverlay.Services
             try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; }
             catch (Exception) { }
 
-            // 与检查更新同样的两次尝试：先系统代理，失败再直连。
-            // 大文件重下一遍代价不小，但比「代理握手失败就永远更新不了」强。
-            Exception first = null;
-            for (int attempt = 0; attempt < 2; attempt++)
+            // 下载只走默认路径（系统代理）。不要在这里「失败就直连」：
+            // GitHub 的 release 资产在国内直连会被重置，一次重试要白等几十秒超时，
+            // 而真正能下载的往往正是代理那条路。检查更新可以直连兜底（API 域名直连可用），
+            // 下载不行 —— 实测直连 40 秒后 Connection reset，代理 6 秒 1.4 MB。
+            Exception last = null;
+            for (int attempt = 0; attempt < 3; attempt++)
             {
                 try
                 {
@@ -342,13 +434,26 @@ namespace PerfOverlay.Services
                     req.Timeout = 30000;
                     req.ReadWriteTimeout = 30000;
                     req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                    if (attempt == 1) req.Proxy = null;
+
+                    // 代理策略：
+                    //   第 1 次 —— 系统代理开着就用（关着就直连）；
+                    //   第 2 次 —— 如果上一次是直连且失败，改用「注册表里登记过但被关掉的代理地址」；
+                    //   第 3 次 —— 回到上一次用的那套，换个连接重来。
+                    //
+                    // 第 2 步看着反直觉，但它救的是真实现场：Clash 这类工具常以 TUN 模式工作，
+                    // ProxyEnable 是 0，可本地代理端口照样在监听、也照样能下载。
+                    // 而 GitHub 资产的直连在国内时通时不通（同一台机器，刚才 7 秒下一个，
+                    // 一分钟后连续 3 次超时）。多一条路，用户就少一次「更新失败」。
+                    IWebProxy proxy = null;
+                    if (attempt == 0) proxy = ResolveProxy();
+                    else if (attempt == 1) proxy = ResolveProxy(ignoreEnabledFlag: true);
+                    else proxy = ResolveProxy();
+                    if (proxy != null) req.Proxy = proxy;
 
                     using (var resp = (HttpWebResponse)req.GetResponse())
                     using (var net = resp.GetResponseStream())
                     using (var file = new FileStream(stage, FileMode.Create, FileAccess.Write, FileShare.None))
                     {
-                        if (attempt > 0) LogDirectFallback(r.AssetUrl);
                         var buf = new byte[81920];
                         long total = 0;
                         long expected = r.AssetBytes;
@@ -365,17 +470,22 @@ namespace PerfOverlay.Services
                             }
                         }
                     }
-                    first = null;
+                    last = null;
                     break;
                 }
                 catch (OperationCanceledException) { TryDelete(stage); throw; }
                 catch (Exception ex)
                 {
                     TryDelete(stage);
-                    if (first == null) first = ex;
+                    last = ex;
+                    LogWarn("Update", "下载第 " + (attempt + 1) + " 次失败: " + ex.GetType().Name + " " + ex.Message);
+                    // 网络抖动重试前等一下；被取消就直接出去
+                    if (cancel.IsCancellationRequested) throw new OperationCanceledException();
+                    DropCachedConnection(r.AssetUrl);
+                    try { System.Threading.Thread.Sleep(1000 * (attempt + 1)); } catch (Exception) { }
                 }
             }
-            if (first != null) throw first;
+            if (last != null) throw last;
 
             long got = new FileInfo(stage).Length;
             if (r.AssetBytes > 0 && got != r.AssetBytes)
@@ -412,16 +522,30 @@ namespace PerfOverlay.Services
             // 把本次启动参数带过去：用户是 --startup 起的就还是 --startup，
             // 带 --noelevate 的（自检 / 拒绝提权的场景）也不该被强行弹一次 UAC。
             sb.AppendLine("args=" + RelaunchArgs());
+            // 更新后要落成的文件名：跟 release 附件名一致（PerfOverlay-1.1.0.exe）。
+            // 不带这一项时退化为「沿用原文件名」，方便老计划文件继续能跑。
+            sb.AppendLine("asset=" + r.AssetName);
             // 不带 BOM：这份文件随后会被 --apply-update 分支按行解析，
             // 第一行前面多一个 U+FEFF 会让 "target=" 前缀对不上。
             File.WriteAllText(plan, sb.ToString(), new UTF8Encoding(false));
 
+            // 安装器从 %TEMP% 的一份副本运行，而不是直接跑当前 exe。
+            //
+            // 原因：安装器要把被换下来的旧 exe 删掉。如果它自己就是那个文件
+            // （旧实现是「把 target 改名成 .old，再用 target 当安装器」），
+            // Windows 不允许删除正在运行的映像，结果就是程序目录里永远留一个 .old ——
+            // 而且没有任何后续进程会来收它（下一个版本可能是别人发的构建，没有清理逻辑）。
+            // 从 TEMP 跑，旧文件就是普通文件，删得掉；代价只是 TEMP 里多一份 1 MB 多的副本。
+            string updater = Path.Combine(Path.GetTempPath(), "PerfOverlay-updater-" + Process.GetCurrentProcess().Id + ".exe");
+            try { File.Copy(exe, updater, true); }
+            catch (Exception ex) { throw new IOException(L10n.F("L.UpdUpdaterCopy", ex.Message), ex); }
+
             var psi = new ProcessStartInfo
             {
-                FileName = exe,
+                FileName = updater,
                 Arguments = "--apply-update \"" + plan + "\"",
                 UseShellExecute = false,
-                WorkingDirectory = Path.GetDirectoryName(exe) ?? AppDomain.CurrentDomain.BaseDirectory
+                WorkingDirectory = Path.GetTempPath()
             };
             Process.Start(psi);
         }
@@ -455,8 +579,23 @@ namespace PerfOverlay.Services
 
             string dir = Path.GetDirectoryName(target);
             string name = Path.GetFileName(target);
-            string backup = Path.Combine(dir, name + ".old");
+
+            // 更新后落成的文件名 = release 附件名，和 Releases 页上看到的那个一致。
+            // 不这么做的话，重命名过的拷贝（比如 PerfOverlay-1.0.2.exe）更新完还叫旧名字，
+            // 文件里却是 1.1.0 —— 版本号只能靠右键属性看，和发布页对不上。
+            string asset;
+            if (!map.TryGetValue("asset", out asset) || string.IsNullOrEmpty(asset))
+                asset = name;
+            // 只取文件名部分并校验是 .exe：计划文件被篡改也换不到别的路径去。
+            asset = Path.GetFileName(asset);
+            if (!asset.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) asset = name;
+            string destination = Path.Combine(dir, asset);
+
             string incoming = Path.Combine(dir, name + ".new");
+            // 备份挪到 TEMP：安装器从 TEMP 运行，旧 exe 已退出，这里删它没有任何占用。
+            // 放在程序目录会让「失败要回滚」时更省事，但会留下肉眼可见的 .old，
+            // 而回滚只需要在 TEMP 和目标目录之间 Move（同卷时是改名，跨卷才复制）。
+            string backup = Path.Combine(Path.GetTempPath(), name + ".old-" + Process.GetCurrentProcess().Id);
 
             if (note != null) note("replace");
             try { if (File.Exists(backup)) { File.SetAttributes(backup, FileAttributes.Normal); File.Delete(backup); } }
@@ -468,16 +607,27 @@ namespace PerfOverlay.Services
             File.Copy(stage, incoming, true);
 
             bool movedOld = false;
+            // 目标文件名已被别的文件占着（同目录里已有同名新版）就不要动：
+            // 覆盖别人的文件比「更新失败」严重得多。
+            bool renaming = !string.Equals(destination, target, StringComparison.OrdinalIgnoreCase);
+            if (renaming && File.Exists(destination))
+                throw new IOException(L10n.F("L.UpdNameTaken", asset));
+
             try
             {
                 File.Move(target, backup);
                 movedOld = true;
-                File.Move(incoming, target);
+                File.Move(incoming, destination);
             }
             catch (Exception ex)
             {
-                // 回滚：只要旧文件已经被挪走，就把它放回原位，别留一个没有主程序的目录。
+                // 回滚：旧文件挪走了就放回原处；已经落到新名字上的也撤回，
+                // 别留下一个「半更新」的目录。
                 try { if (File.Exists(incoming)) File.Delete(incoming); } catch (Exception) { }
+                if (renaming)
+                {
+                    try { if (File.Exists(destination)) File.Delete(destination); } catch (Exception) { }
+                }
                 if (movedOld && !File.Exists(target))
                 {
                     try { File.Move(backup, target); } catch (Exception) { }
@@ -487,32 +637,30 @@ namespace PerfOverlay.Services
 
             if (note != null) note("launch");
 
-            // 必须在拉起新版**之前**登记：新版启动第一件事就是扫这个清单，
-            // 先启动再登记等于每次都漏掉一份旧备份（实测就是这么漏的）。
-            // 删不掉是常态：安装器进程自己就是被改名成 backup 的那个 exe，
-            // Windows 允许给运行中的映像改名，但不允许删。
-            RememberCleanup(backup);
-
             bool started = false;
             try
             {
                 // 版本参数原样带过去（见 RelaunchArgs）：原来怎么起的，现在还怎么起。
                 var psi = new ProcessStartInfo
                 {
-                    FileName = target,
+                    FileName = destination,
                     Arguments = planArgs,
                     UseShellExecute = false,
                     WorkingDirectory = dir
                 };
                 Process.Start(psi);
                 started = true;
+
+                // 文件改名了，开机启动项还指着旧名字 —— 下一次开机就会「找不到程序」。
+                // 这里同步改掉：只在真的改名时动注册表，且只在原来就开着自启的情况下。
+                if (renaming) RetargetStartup(target, destination);
             }
             catch (Exception ex)
             {
                 // 新版本起不来：把旧文件换回去，至少用户还能用原来的程序。
                 try
                 {
-                    if (File.Exists(target)) File.Delete(target);
+                    if (File.Exists(destination)) File.Delete(destination);
                     if (File.Exists(backup)) File.Move(backup, target);
                 }
                 catch (Exception) { }
@@ -521,11 +669,25 @@ namespace PerfOverlay.Services
 
             if (started)
             {
-                // 旧备份交给新版在启动时收尾（清单已在上方登记）。
+                // 备份在 TEMP，没有任何进程占用它，直接删。
+                DeleteWithRetry(backup);
                 try { File.Delete(stage); } catch (Exception) { }
                 try { File.Delete(planPath); } catch (Exception) { }
                 PruneOldStages();
             }
+
+            // 安装器自己的那份 TEMP 副本：进程还活着时删不掉自己的映像，
+            // 但它是普通文件（不是程序目录里的 exe），可以借一个 detached cmd 在退出后删。
+            ScheduleSelfDelete();
+
+            // 历史上可能存在旧实现留下的备份：程序目录里的 <exe名>.old。
+            // 顺手收掉，免得用户升级完还看见那个文件。
+            try
+            {
+                string legacy = target + ".old";
+                if (File.Exists(legacy)) SchedulePathDelete(legacy);
+            }
+            catch (Exception) { }
 
             if (note != null) note("done " + wantVersion);
             return 0;
@@ -575,29 +737,19 @@ namespace PerfOverlay.Services
         }
 
         /// <summary>
-        /// 待删清单：安装器删不掉自己的旧映像，只能留给下一个进程。
-        /// 写在 update 目录下，一行一个绝对路径。
+        /// 旧实现留下的待删清单（一行一个绝对路径）。现在只读不写：
+        /// 备份已经改放 TEMP 并当场删掉，不再需要跨进程传递。
+        /// 留着读的代码，是为了把用旧版本更新过的机器收拾干净。
         /// </summary>
         private static string CleanupFile { get { return Path.Combine(UpdateDir, "cleanup.txt"); } }
-
-        private static void RememberCleanup(string path)
-        {
-            try
-            {
-                Directory.CreateDirectory(UpdateDir);
-                // 不能带 BOM：Encoding.UTF8 会写 BOM，读回来第一行路径前面就多一个 U+FEFF，
-                // 拼出来的路径 File.Exists 永远是 false —— 表现就是「清单在、文件没删」。
-                File.AppendAllText(CleanupFile, path + Environment.NewLine, new UTF8Encoding(false));
-            }
-            catch (Exception) { }
-        }
 
         /// <summary>
         /// 启动时收尾：删掉上一次更新留下的旧版备份。
         ///
-        /// 只删两类东西，且都要再核一遍形态才动手：
-        ///   · 待删清单里登记过的文件；
-        ///   · 本程序所在目录里形如「&lt;自己的文件名&gt;.old」的备份。
+        /// 收两类东西，且都要再核一遍形态才动手：
+        ///   · 历史上旧实现登记在清单里的备份；
+        ///   · 旧实现留在程序目录里的「&lt;自己的文件名&gt;.old」。
+        /// 新实现不再往程序目录放备份（见 Apply），这里纯属给升级过来的用户收尾。
         /// 绝不按通配符乱扫，删错一个 exe 是没法撤销的。
         /// </summary>
         public static void CleanupLeftovers()
@@ -606,23 +758,22 @@ namespace PerfOverlay.Services
             {
                 string self = Process.GetCurrentProcess().MainModule.FileName;
                 string dir = Path.GetDirectoryName(self);
-                string mine = self + ".old";
 
-                // 自己这一份旧备份删不掉是常态：安装器刚退出、文件句柄可能还没释放，
-                // 而这次启动正是被它拉起来的。留给下一轮，别在这里空转。
+                // 旧实现留下的那份备份：普通文件，直接删得掉。
+                string mine = self + ".old";
                 if (File.Exists(mine)) DeleteWithRetry(mine);
 
                 if (!File.Exists(CleanupFile)) return;
                 var paths = File.ReadAllLines(CleanupFile, Encoding.UTF8);
                 foreach (var raw in paths)
                 {
-                    // 顺手剥掉 BOM / 零宽字符：旧版本写出来的清单里可能有。
+                    // 顺手剥掉 BOM / 零宽字符：旧版本写出来的清单可能带。
                     string path = (raw ?? "").Trim().Trim('\uFEFF', ' ', '\t');
                     if (path.Length == 0) continue;
-                    // 只认「本目录里、以 .old 结尾」的备份：清单被改坏也不至于删到别处。
                     try
                     {
                         var full = Path.GetFullPath(path);
+                        // 只认「本目录里、以 .old 结尾」的备份：清单被改坏也不至于删到别处。
                         if (!string.Equals(Path.GetDirectoryName(full), dir, StringComparison.OrdinalIgnoreCase))
                             continue;
                         if (!full.EndsWith(".old", StringComparison.OrdinalIgnoreCase)) continue;
@@ -633,6 +784,84 @@ namespace PerfOverlay.Services
                 try { File.Delete(CleanupFile); } catch (Exception) { }
             }
             catch (Exception) { }
+        }
+
+        /// <summary>
+        /// 声明「本进程退出后删掉这个路径」：起一个隐藏的 cmd，先等几秒再 del。
+        ///
+        /// 只用于**非程序目录**的文件（安装器副本、历史遗留备份），
+        /// 换下来的主程序备份不走这条路——它在 TEMP 里，同步删得掉，不需要绕。
+        /// 用 ping 当延时：无窗口会话里 timeout 会直接失败，ping 一直可用。
+        /// </summary>
+        private static void SchedulePathDelete(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c ping -n 4 127.0.0.1 >nul & del /f /q \"" + path + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = Path.GetTempPath()
+                };
+                Process.Start(psi);
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// 改名之后把开机启动项指到新文件。
+        ///
+        /// 启动项里存的是绝对路径，文件一改名它就指向一个不存在的 exe，
+        /// 表现为「更新完挺正常，下次开机什么也没启动」。
+        /// 只在原来确实登记过、且登记的正是被换掉的那个路径时才动——
+        /// 用户自己改过的启动项不碰。
+        /// </summary>
+        private static void RetargetStartup(string oldPath, string newPath)
+        {
+            const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+            const string ValueName = "PerfOverlay";
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (k == null) return;
+                    string cur = k.GetValue(ValueName) as string;
+                    if (string.IsNullOrEmpty(cur)) return;
+                    // 形如 "\"C:\...\PerfOverlay-1.0.2.exe\" --startup"
+                    if (cur.IndexOf(oldPath, StringComparison.OrdinalIgnoreCase) < 0) return;
+                    k.SetValue(ValueName, cur.Replace(oldPath, newPath),
+                               Microsoft.Win32.RegistryValueKind.String);
+                }
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>删除安装器自己的副本（必须等本进程退出）。</summary>
+        private static void ScheduleSelfDelete()
+        {
+            try
+            {
+                if (!IsTempUpdater()) return;
+                SchedulePathDelete(Process.GetCurrentProcess().MainModule.FileName);
+            }
+            catch (Exception) { }
+        }
+
+        /// <summary>本进程是不是从 TEMP 跑的那份安装器副本。</summary>
+        private static bool IsTempUpdater()
+        {
+            try
+            {
+                string self = Process.GetCurrentProcess().MainModule.FileName;
+                string dir = (Path.GetDirectoryName(self) ?? "").TrimEnd('\\');
+                return string.Equals(dir, Path.GetTempPath().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+                       && Path.GetFileName(self).StartsWith("PerfOverlay-updater-", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
         }
 
         /// <summary>删文件给几次机会：刚换完位时安全软件常会短暂占用。</summary>
