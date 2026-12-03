@@ -75,7 +75,9 @@
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 
-配置在 `%APPDATA%\PerfOverlay\settings.json`，采集器释放到 `%LOCALAPPDATA%\PerfOverlay\bin\<版本>\`；程序目录下有 `tools\PresentMon.exe` 时优先用它。卸载删这两处和 exe 即可。
+配置在 `%APPDATA%\PerfOverlay\settings.json`，采集器释放到 `%LOCALAPPDATA%\PerfOverlay\bin\<版本>\`；程序目录下有 `tools\PresentMon.exe` 时优先用它。更新用的暂存文件在 `%LOCALAPPDATA%\PerfOverlay\update\`。卸载删这三处和 exe 即可。
+
+**更新**　控制面板「版本与更新」里发现新版本后点「立即更新」即可：程序下载新版、按 Release 里的 SHA-256 校验、替换当前 exe 并重启。新版起不来会自动换回旧文件。
 
 **兼容性**　高 DPI 按 PerMonitorV2 感知，125% / 150% 下贴角与字号一致 · 多显示器按主显示器工作区定位，自动避开任务栏 · 免安装，不写系统目录、不装服务
 

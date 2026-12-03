@@ -91,6 +91,17 @@ namespace PerfOverlay
         {
             base.OnStartup(e);
             AppDomain.CurrentDomain.UnhandledException += (s, ex) => LogError("AppDomain", ex.ExceptionObject as Exception);
+
+            // --apply-update &lt;plan&gt;：这是「安装器」身份，不是正常运行。
+            // 由已经退出的旧进程拉起，任务是等旧进程退干净后把 exe 换成新版再启动它。
+            // 必须先于一切自检 / 单实例 / 提权分支处理：安装器跑完就退，
+            // 一旦走进那些分支就会被单实例互斥体挡掉，变成「点了更新什么也没发生」。
+            if (HasArg(e.Args, "--apply-update"))
+            {
+                Shutdown(ApplyUpdateAndExit(ArgValue(e.Args, "--apply-update")));
+                return;
+            }
+
             try
             {
                 StartupCore(e);
@@ -106,6 +117,30 @@ namespace PerfOverlay
                 }
                 catch (Exception) { }
                 Shutdown(1);
+            }
+        }
+
+        /// <summary>
+        /// 安装器本体：把路径交给 UpdateChecker 之后就不再碰 UI。
+        /// 这一步刻意不建窗口、不初始化托盘，失败也只写日志并返回非 0——
+        /// 用户能看到的是「更新没成功、旧版还在」，而不是一个空窗。
+        /// </summary>
+        private static int ApplyUpdateAndExit(string planPath)
+        {
+            if (string.IsNullOrEmpty(planPath))
+            {
+                WriteLog("ERR", "ApplyUpdate", "缺少安装计划路径");
+                return 2;
+            }
+            try
+            {
+                int code = UpdateChecker.Apply(planPath, step => WriteLog("INF", "ApplyUpdate", step));
+                return code;
+            }
+            catch (Exception ex)
+            {
+                WriteLog("ERR", "ApplyUpdate", ex.ToString());
+                return 3;
             }
         }
 
@@ -229,6 +264,13 @@ namespace PerfOverlay
             if (HasArg(e.Args, "--check-update"))
             {
                 RunUpdateProbe();
+                return;
+            }
+
+            // ---- 一键更新自检：检查 → 下载 → 校验 → 拉起安装器，全程无 UI ----
+            if (HasArg(e.Args, "--update-install"))
+            {
+                RunUpdateInstallProbe();
                 return;
             }
 
@@ -478,6 +520,19 @@ namespace PerfOverlay
                 PrivilegeHelper.IsElevated,
                 PrivilegeHelper.IsInPerformanceLogUsers,
                 string.Join(" ", e.Args)));
+
+            // 上一次更新若没能删掉旧版备份（安装器删不掉自己的映像），在这里收尾。
+            // 启动早期安装器进程可能刚退出，句柄还没放干净，所以延后再补一次。
+            try { UpdateChecker.CleanupLeftovers(); } catch (Exception) { }
+            {
+                var sweep = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+                sweep.Tick += (s, a) =>
+                {
+                    sweep.Stop();
+                    try { UpdateChecker.CleanupLeftovers(); } catch (Exception) { }
+                };
+                sweep.Start();
+            }
 
             _settings = SettingsStore.Load();
             if (!_settings.FirstRunDone) _settings.FirstRunDone = true;
@@ -2069,6 +2124,7 @@ namespace PerfOverlay
             {
                 "--selftest", "--measure", "--measure-settings", "--screen-audit", "--shot", "--live-shot",
                 "--readme-shot", "--menu-shot", "--window-audit", "--theme-probe", "--align",
+                "--check-update", "--update-install",
                 "--tray-menu", "--tray-icon-test", "--hotkey-test", "--latency-test",
                 "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay"
             };
@@ -2760,6 +2816,10 @@ namespace PerfOverlay
             sb.AppendLine("failed    = " + r.Failed);
             sb.AppendLine("error     = " + (r.Error == "" ? "(none)" : r.Error));
             sb.AppendLine("hasUpdate = " + r.HasUpdate);
+            sb.AppendLine("asset     = " + (r.AssetName == "" ? "(none)" : r.AssetName));
+            sb.AppendLine("bytes     = " + r.AssetBytes);
+            sb.AppendLine("sha256    = " + (r.AssetSha256 == "" ? "(none)" : r.AssetSha256));
+            sb.AppendLine("selfUpdate= " + r.CanSelfUpdate);
             sb.AppendLine("compare v0.9.3 / 0.9.2  = " + UpdateChecker.Compare("v0.9.3", "0.9.2") + "  (期望 1)");
             sb.AppendLine("compare v0.9   / 0.9.0  = " + UpdateChecker.Compare("v0.9", "0.9.0") + "  (期望 0)");
             sb.AppendLine("compare 0.9.2  / 0.9.10 = " + UpdateChecker.Compare("0.9.2", "0.9.10") + "  (期望 -1)");
@@ -2770,6 +2830,57 @@ namespace PerfOverlay
             }
             catch (Exception) { }
             Shutdown(r.Failed ? 2 : 0);
+        }
+
+        /// <summary>
+        /// 一键更新探针：不开窗口，跑完「检查 → 下载 → 校验 → 拉起安装器」整条链路。
+        ///
+        /// 报告里落每一步的结果与耗时，方便在没有 UI 的情况下断言这条链路是通的；
+        /// 成功时本进程会像真实点击那样退出，安装器随后替换 exe 并拉起新版。
+        /// </summary>
+        private void RunUpdateInstallProbe()
+        {
+            var sb = new System.Text.StringBuilder();
+            var r = UpdateChecker.Check(8000);
+            sb.AppendLine("current   = " + r.Current);
+            sb.AppendLine("latest    = " + (r.Latest == "" ? "(none)" : r.Latest));
+            sb.AppendLine("selfUpdate= " + r.CanSelfUpdate);
+
+            int code = 0;
+            if (r.Failed || !r.HasUpdate)
+            {
+                sb.AppendLine("result    = skip（没有可更新版本）");
+                code = r.Failed ? 2 : 0;
+            }
+            else if (!r.CanSelfUpdate)
+            {
+                sb.AppendLine("result    = fail（缺少可校验的下载文件）");
+                code = 3;
+            }
+            else
+            {
+                try
+                {
+                    string stage = UpdateChecker.Download(r, p => { }, CancellationToken.None);
+                    sb.AppendLine("stage     = " + Path.GetFileName(stage));
+                    sb.AppendLine("stageBytes= " + new FileInfo(stage).Length);
+                    UpdateChecker.Install(stage, r);
+                    sb.AppendLine("result    = installer launched");
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine("result    = fail " + ex.GetType().Name + ": " + ex.Message);
+                    code = 4;
+                }
+            }
+
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-update-install.txt"), sb.ToString(), Encoding.UTF8);
+            }
+            catch (Exception) { }
+
+            Shutdown(code);
         }
 
         /// <summary>
@@ -3386,6 +3497,8 @@ namespace PerfOverlay
                 || HasArg(args, "--theme-probe")
                 || HasArg(args, "--tray-icon-test")
                 || HasArg(args, "--hotkey-test")
+                || HasArg(args, "--check-update")
+                || HasArg(args, "--update-install")
                 || HasArg(args, "--shot")
                 || HasArg(args, "--live-shot")
                 || HasArg(args, "--readme-shot")
