@@ -222,6 +222,7 @@ namespace PerfOverlay.Services
             bool ok = true;
             string tmp = exe + ".new";
             string error = "";
+            string latestTag = "";
 
             if (local)
             {
@@ -235,6 +236,7 @@ namespace PerfOverlay.Services
             else
             {
                 var r = UpdateChecker.Check(15000);
+                latestTag = r.Latest;
                 sb.AppendLine("   latest = " + r.Latest + " / current = " + r.Current
                               + " / hasUpdate = " + r.HasUpdate);
                 if (r.Failed || r.AssetUrl == "")
@@ -253,6 +255,7 @@ namespace PerfOverlay.Services
 
             if (ok)
             {
+                string nameBefore = Path.GetFileName(exe);
                 string backup;
                 bool swapped = UpdateChecker.SwapExecutable(exe, tmp, out backup, out error);
                 sb.AppendLine("   替换     = " + (swapped
@@ -261,8 +264,18 @@ namespace PerfOverlay.Services
                 if (!swapped) fails++;
                 else
                 {
+                    // 用户明确要求：升级后磁盘上的文件名不跟着变（还是他当初下载的那个名字）。
+                    // 这条只能看磁盘，不能靠「SwapExecutable 看起来是占回原名」推断。
+                    string nameAfter = Path.GetFileName(exe);
+                    bool sameName = string.Equals(nameBefore, nameAfter, StringComparison.OrdinalIgnoreCase);
+                    sb.AppendLine("   文件名   = " + nameAfter + (sameName ? "  与原文件名一致 OK" : "  FAIL 改名了"));
+                    if (!sameName) fails++;
+
                     int pid;
-                    bool launched = UpdateChecker.LaunchUpdated(exe, out pid, out error, local ? "--noelevate" : null);
+                    // 真实升级路径要把 --updated 带上，新进程才会弹「已更新到 vX」的提示；
+                    // local 模式没有「新版本」这个概念，不带。
+                    string extra = local ? "--noelevate" : "--noelevate --updated " + latestTag;
+                    bool launched = UpdateChecker.LaunchUpdated(exe, out pid, out error, extra);
                     sb.AppendLine("   启动     = " + (launched
                         ? "OK  pid=" + pid + "（本进程随后退出，由它清理 .old）"
                         : "FAIL " + error));
@@ -273,7 +286,8 @@ namespace PerfOverlay.Services
                     }
                     else
                     {
-                        sb.AppendLine("   待验证   = 新进程启动后 " + Path.GetFileName(backup) + " 应被删除");
+                        sb.AppendLine("   待验证   = 新进程启动后 " + Path.GetFileName(backup) + " 应被删除"
+                                      + (local ? "" : "，并弹出「已更新到 v" + latestTag + "」提示"));
                     }
                 }
             }

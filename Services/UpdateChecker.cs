@@ -367,6 +367,13 @@ namespace PerfOverlay.Services
             return LaunchUpdated(exePath, out pid, out error);
         }
 
+        /// <summary>同 4 参版，只是调用方不关心 pid（产品路径都走这条）。</summary>
+        public static bool LaunchUpdated(string exePath, out string error, string extraArgs)
+        {
+            int pid;
+            return LaunchUpdated(exePath, out pid, out error, extraArgs);
+        }
+
         /// <summary>同上，另带出新进程 pid（端到端探针要能杀掉自己拉起的那个实例）。</summary>
         public static bool LaunchUpdated(string exePath, out int pid, out string error, string extraArgs = null)
         {

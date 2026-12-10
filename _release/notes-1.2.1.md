@@ -7,4 +7,4 @@
 
 ## 产物
 
-`PerfOverlay-1.2.1.exe` · 1,465,856 B · sha256 `c26581cd46cae966bb1c0bdb8c6d999a8afe8e05c5b8248c13ef3653bdbb81ea`
+`PerfOverlay-1.2.1.exe` · 1,470,464 B · sha256 `a11f4ca1f36008a4b611e00d7aeef586fc0534500d0f67adb809ec825450e529`

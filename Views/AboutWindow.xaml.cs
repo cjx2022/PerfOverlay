@@ -22,10 +22,10 @@ namespace PerfOverlay.Views
         private bool _applying;
         private UpdateResult _last;
 
-        /// <summary>诊断用：底部三个按钮（左：打开 GitHub；右：立即更新 + 检查更新）。</summary>
+        /// <summary>诊断用：底部四个按钮（左：打开 GitHub；右：手动下载 / 自动更新 / 检查更新）。</summary>
         public System.Windows.FrameworkElement[] ActionButtons()
         {
-            return new System.Windows.FrameworkElement[] { BtnRepo, BtnDownload, BtnCheck };
+            return new System.Windows.FrameworkElement[] { BtnRepo, BtnManual, BtnDownload, BtnCheck };
         }
 
         public AboutWindow()
@@ -192,7 +192,10 @@ namespace PerfOverlay.Views
 
             SetStatus(L10n.T("L.UpdRestarting"), "#FF1F9D55", "#FF5CC98B");
 
-            if (!UpdateChecker.LaunchUpdated(exe, out error))
+            // --updated：让新进程启动后给一条「已更新到 vX」的一次性提示。
+            // 替换用的是「占回原名」，所以磁盘上的文件名不会变 —— 提示里必须写明这点，
+            // 否则用户回到文件夹看到还是 1.2.0.exe，会以为更新没生效。
+            if (!UpdateChecker.LaunchUpdated(exe, out error, "--updated " + r.Latest))
             {
                 // 新进程没起来：把旧文件改回来，别让用户面前只剩一个没在跑的新 exe
                 UpdateChecker.Rollback(exe, backup);
@@ -216,6 +219,12 @@ namespace PerfOverlay.Views
         }
 
         private void OnOpenDownload(object sender, RoutedEventArgs e)
+        {
+            OpenUrl(UpdateChecker.ReleasesUrl);
+        }
+
+        /// <summary>手动更新：只打开下载页，不碰本地文件。给目录不可写 / 商店版 / 想自己挑版本的人。</summary>
+        private void OnManualDownload(object sender, RoutedEventArgs e)
         {
             OpenUrl(UpdateChecker.ReleasesUrl);
         }
@@ -262,18 +271,38 @@ namespace PerfOverlay.Views
             sb.AppendLine("window = " + ActualWidth.ToString("F1") + " x " + ActualHeight.ToString("F1"));
 
             var repoScreen = Box(BtnRepo, this);
-            var checkScreen = Box(BtnCheck, this);
-            bool hasDownload = BtnDownload.Visibility == Visibility.Visible;
-            var dlScreen = hasDownload ? Box(BtnDownload, this) : new Rect();
 
-            double gap = hasDownload
-                ? dlScreen.Left - repoScreen.Right
-                : checkScreen.Left - repoScreen.Right;
+            // 右侧现在最多三个按钮（手动下载 / 自动更新 / 检查更新）。
+            // 判据不能只量最左那个与左侧按钮的间距 —— 三个按钮自己之间也可能压在一起，
+            // 所以逐个求最左/最右，并把相邻按钮的最小间距也记下来。
+            double groupLeft = double.MaxValue, groupRight = double.MinValue;
+            double prevRight = double.MinValue, minInner = double.MaxValue;
+            bool innerOverlap = false;
+            int visible = 0;
+            foreach (var b in new[] { BtnManual, BtnDownload, BtnCheck })
+            {
+                if (b.Visibility != Visibility.Visible) continue;
+                visible++;
+                var r2 = Box(b, this);
+                if (r2.Left < groupLeft) groupLeft = r2.Left;
+                if (r2.Right > groupRight) groupRight = r2.Right;
+                if (prevRight > double.MinValue)
+                {
+                    double g2 = r2.Left - prevRight;
+                    if (g2 < minInner) minInner = g2;
+                    if (g2 < -0.5) innerOverlap = true;
+                }
+                prevRight = r2.Right;
+            }
+
+            double gap = groupLeft - repoScreen.Right;
             sb.AppendLine("leftButton = [" + repoScreen.Left.ToString("F1") + ".." + repoScreen.Right.ToString("F1") + "]");
-            sb.AppendLine("rightGroup = [" + (hasDownload ? dlScreen.Left : checkScreen.Left).ToString("F1")
-                          + ".." + checkScreen.Right.ToString("F1") + "]");
+            sb.AppendLine("rightGroup = [" + groupLeft.ToString("F1") + ".." + groupRight.ToString("F1")
+                          + "] buttons=" + visible);
             sb.AppendLine("gap = " + gap.ToString("F1") + " => " + (gap >= 0 ? "OK" : "OVERLAP"));
-            sb.AppendLine("downloadVisible = " + hasDownload);
+            sb.AppendLine("innerGap = " + (minInner == double.MaxValue ? "n/a" : minInner.ToString("F1"))
+                          + " => " + (innerOverlap ? "OVERLAP" : "OK"));
+            sb.AppendLine("downloadVisible = " + (BtnDownload.Visibility == Visibility.Visible));
 
             // 状态文字不许越过它所在卡片的右边界（- 内边距）
             var card = (FrameworkElement)VisualTreeHelper.GetParent(TxtStatus);
@@ -287,15 +316,21 @@ namespace PerfOverlay.Views
                               + " => " + (inside ? "OK" : "OVERFLOW"));
             }
 
-            // 按钮不许被压窄：先用布局期 ActualWidth 记账，再拿 Measure(∞) 的期望宽度比
-            foreach (var b in new[] { BtnRepo, BtnDownload, BtnCheck })
+            // 按钮不许被压窄：先用布局期 ActualWidth 记账，再拿 Measure(∞) 的期望宽度比。
+            // 注意 Margin：DesiredSize 是含 Margin 的，直接比会把「有右边距的按钮」全判成
+            // SQUEEZED（假红）。量之前把 Margin 临时清零，量完还原。
+            foreach (var b in new[] { BtnRepo, BtnManual, BtnDownload, BtnCheck })
             {
                 if (b.Visibility != Visibility.Visible) continue;
                 double actual = b.ActualWidth;
+                var margin = b.Margin;
+                b.Margin = new Thickness(0);
                 b.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                bool ok = actual + 0.5 >= b.DesiredSize.Width;
+                double need = b.DesiredSize.Width;
+                b.Margin = margin;
+                bool ok = actual + 0.5 >= need;
                 sb.AppendLine("btn[" + b.Content + "] actual=" + actual.ToString("F1")
-                              + " need=" + b.DesiredSize.Width.ToString("F1")
+                              + " need=" + need.ToString("F1")
                               + " => " + (ok ? "OK" : "SQUEEZED"));
             }
 

@@ -87,11 +87,15 @@
                             Click="OnOpenRepo" />
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <!-- 手动入口常显：程序目录不可写、商店版、或用户就想自己下，都得有条路 -->
+                        <Button x:Name="BtnManual" Content="{DynamicResource L.UpdateManual}"
+                                Style="{StaticResource GhostButton}" Padding="10,6" Margin="0,0,8,0"
+                                Click="OnManualDownload" ToolTip="{DynamicResource L.UpdateNote}" />
                         <Button x:Name="BtnDownload" Content="{DynamicResource L.UpdateNow}" Visibility="Collapsed"
-                                Style="{StaticResource GhostButton}" Padding="12,6" Margin="0,0,8,0"
+                                Style="{StaticResource GhostButton}" Padding="10,6" Margin="0,0,8,0"
                                 Click="OnApplyUpdate" />
                         <Button x:Name="BtnCheck" Content="{DynamicResource L.CheckUpdate}"
-                                Style="{StaticResource PrimaryButton}" Padding="14,6"
+                                Style="{StaticResource PrimaryButton}" Padding="12,6"
                                 Click="OnCheckUpdate" />
                     </StackPanel>
                 </Grid>

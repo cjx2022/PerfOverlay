@@ -451,6 +451,9 @@ namespace PerfOverlay
                                   + (HasArg(e.Args, "--mem-hide") ? " --mem-hide" : "")
                                   + ((HasArg(e.Args, "--temp-probe") || HasArg(e.Args, "--lhm-probe")) ? " --temp-probe" : "")
                                   + (HasArg(e.Args, "--latency-test") ? " --latency-test " + (ArgValue(e.Args, "--latency-test") ?? "") : "")
+                                  // --updated 必须透传：更新后如果是普通权限，进程会先转交给提权实例，
+                                  // 那一次重启把参数丢掉，「已更新到 vX」的提示就永远不会出现。
+                                  + (HasArg(e.Args, "--updated") ? " --updated " + (ArgValue(e.Args, "--updated") ?? "") : "")
                                   + (HasArg(e.Args, "--sw") ? " --sw" : "");
                 string elevErr = PrivilegeHelper.RestartElevated(elevArgs);
                 if (elevErr == null)
@@ -650,6 +653,16 @@ namespace PerfOverlay
             InitTray();
             HookSystemTheme();
             InitHotkey();
+
+            // 更新后重启的这一次（旧进程带 --updated <版本> 拉起的新进程）：
+            // 必须明确告诉用户「已经换成新版了」，因为就地替换是「占回原名」，
+            // 文件夹里还是 PerfOverlay-1.2.0.exe —— 不说的话用户会以为没更新成功。
+            string updatedTo = ArgValue(e.Args, "--updated");
+            if (!string.IsNullOrEmpty(updatedTo))
+            {
+                LogInfo("Updated", "已更新到 v" + updatedTo + "，弹一次性提示");
+                Views.UpdateToastWindow.ShowUpdated(updatedTo);
+            }
             // 采集初始化里有三件慢事：Gpu.Initialize（PDH 建查询）、ClearResidualSessions
             // （枚举并删除残留 ETW 会话，内部还要停 200ms 给内核回收）、Frames.Start（起 PresentMon 子进程）。
             // 它们原本同步跑在 UI 线程上，于是浮窗虽然已经画出来了，接下来几秒却既拖不动也点不动 ——

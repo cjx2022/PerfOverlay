@@ -97,7 +97,7 @@ Version-number-only release: identical to v1.2.0 in behaviour. It exists so a re
 
 - Reorderable metrics: arrange all ten freely, left column top-down then the right column; applied and remembered on drop. The clock can be reordered like any other item.
 - Custom metric names: rename via the name bubble, mirrored to the overlay instantly, with one-click restore.
-- One-click update: when a new version is found, it is downloaded, verified, swapped in and restarted — no manual file handling.
+- One-click update: "Auto update" downloads, verifies, swaps the exe in place and restarts; the always-visible "Download" button just opens the release page.
 
 **Improved**
 
@@ -113,6 +113,8 @@ Version-number-only release: identical to v1.2.0 in behaviour. It exists so a re
 - No "auto-hide in games"; see [Known limitations](#known-limitations).
 - The download is checked against the asset size and the sha256 published in the release notes; anything that fails is deleted immediately.
 - Store (MSIX) builds and folders that are not writable skip the in-place swap, open the download page, and say why.
+- After a successful update a toast appears in the bottom-right corner: "Updated to vX — file name unchanged".
+- The swap keeps the original file name, so the exe on disk is not renamed by an update; check the version in "Version & updates".
 
 ## Third-party components
 
