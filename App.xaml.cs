@@ -184,6 +184,20 @@ namespace PerfOverlay
                 LogInfo("Render", "软件渲染（--sw）");
             }
 
+            // ---- 自更新探针：临时目录里验校验 / 替换 / 回滚 / 清理，不联网也不碰真实 exe ----
+            if (HasArg(e.Args, "--update-probe"))
+            {
+                Shutdown(UpdateProbe.Run());
+                return;
+            }
+
+            // ---- 真实下载探针：查 latest、下资产、按发布说明的 sha256 校验，不替换 ----
+            if (HasArg(e.Args, "--update-download-test"))
+            {
+                Shutdown(UpdateProbe.RunDownload());
+                return;
+            }
+
             // ---- 自检模式：只采样一次并写报告，不开任何窗口 ----
             if (HasArg(e.Args, "--selftest"))
             {
@@ -486,6 +500,10 @@ namespace PerfOverlay
                 PrivilegeHelper.IsElevated,
                 PrivilegeHelper.IsInPerformanceLogUsers,
                 string.Join(" ", e.Args)));
+
+            // 上次更新把旧 exe 改名成了 .old，此刻旧进程已退出、文件解锁，顺手清掉。
+            // 放在互斥体仲裁之后：多开时让先拿到实例的那个去删，避免互相抢。
+            UpdateChecker.CleanupOldFiles();
 
             _settings = SettingsStore.Load();
             if (!_settings.FirstRunDone) _settings.FirstRunDone = true;
@@ -3806,6 +3824,8 @@ namespace PerfOverlay
             return HasArg(args, "--pm-cols")
                 || HasArg(args, "--latency-test")
                 || HasArg(args, "--replay")
+                || HasArg(args, "--update-probe")
+                || HasArg(args, "--update-download-test")
                 || HasArg(args, "--selftest")
                 || HasArg(args, "--measure")
                 || HasArg(args, "--measure-settings")

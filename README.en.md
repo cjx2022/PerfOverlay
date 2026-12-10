@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.0 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.1 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
 
-![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/screenshot.png)
+![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/screenshot.png)
 
 > Left: control panel. Top right: overlay on a dark background. Bottom right: overlay on a light background.
 
@@ -47,7 +47,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 - **Color shift**: temperature ≥ 80 °C and memory / VRAM ≥ 90% turn the number red, and it reverts when the reading comes back down
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/console-dark.png" width="620" alt="Control panel, dark theme">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/console-dark.png" width="620" alt="Control panel, dark theme">
 </p>
 
 ## How the numbers are computed
@@ -63,6 +63,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 ## Known limitations
 
 - **No "auto-hide in games / auto-show on exit"**: Windows exposes no public, reliable way to tell whether the foreground app is a game. Guessing by process name only covers default install paths, guessing by fullscreen cannot separate a game from a video, and windowed games slip through. If it cannot be dependable, the switch is not offered.
+- **In-place update needs a writable folder**: if the exe sits in Program Files without elevation, the app opens the download page instead; MSIX / Store builds update through the Store.
 - **Not visible in exclusive fullscreen**: this is a non-injected overlay, nothing hooks the game's frame. Windows does not compose overlay windows over exclusive fullscreen, so use borderless / windowed fullscreen instead.
 - **Frame time is not display latency**: it excludes render queueing, composition, scan-out and panel response. Do not use it as input or end-to-end latency.
 - **Anti-cheat / security software** may block ETW and make FPS unavailable. The panel says "capture blocked" and recovers automatically when you leave the game, or you can press "Recover" to rebuild the session.
@@ -74,7 +75,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 
 ## Download and usage
 
-1. Grab `PerfOverlay-1.2.0.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
+1. Grab `PerfOverlay-1.2.1.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
 2. Run it. First launch asks for administrator once (needed for frame capture).
 3. The overlay appears in the top-right corner. Double-click it, or click the tray icon, to open the control panel.
 
@@ -85,6 +86,17 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
 
 ## Changelog
+
+### v1.2.1 (vs v1.2.0)
+
+**Added**
+
+- One-click update: when a new version is found, it is downloaded, verified, swapped in and restarted — no manual file handling.
+
+**Notes**
+
+- The download is checked against the asset size and the sha256 published in the release notes; anything that fails is deleted immediately.
+- Store (MSIX) builds and folders that are not writable skip the in-place swap, open the download page, and say why.
 
 ### v1.2.0 (vs v1.1.0)
 

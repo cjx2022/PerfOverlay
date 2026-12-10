@@ -87,9 +87,9 @@
                             Click="OnOpenRepo" />
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button x:Name="BtnDownload" Content="{DynamicResource L.GoDownload}" Visibility="Collapsed"
+                        <Button x:Name="BtnDownload" Content="{DynamicResource L.UpdateNow}" Visibility="Collapsed"
                                 Style="{StaticResource GhostButton}" Padding="12,6" Margin="0,0,8,0"
-                                Click="OnOpenDownload" />
+                                Click="OnApplyUpdate" />
                         <Button x:Name="BtnCheck" Content="{DynamicResource L.CheckUpdate}"
                                 Style="{StaticResource PrimaryButton}" Padding="14,6"
                                 Click="OnCheckUpdate" />

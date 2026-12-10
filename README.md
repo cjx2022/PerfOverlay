@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay · 性能浮窗</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.4 MB &nbsp;|&nbsp; <b>版本</b> v1.2.0 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.4 MB &nbsp;|&nbsp; <b>版本</b> v1.2.1 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
 
-![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/screenshot.png)
+![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/screenshot.png)
 
 > 左：控制面板。右上：深色背景上的浮窗。右下：浅色背景上的浮窗。
 
@@ -47,7 +47,7 @@
 - **变色**：温度 ≥ 80 °C、内存 / 显存 ≥ 90% 时该数字转红，回落自动复原
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/console-dark.png" width="620" alt="深色主题的控制面板">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/console-dark.png" width="620" alt="深色主题的控制面板">
 </p>
 
 ## 指标解释
@@ -63,6 +63,7 @@
 ## 已知限制
 
 - **不提供「进游戏自动隐藏 / 退出游戏自动显示」**：Windows 没有公开、可靠的「当前前台是否为游戏」判据。按进程名猜只能覆盖标准安装目录，按全屏猜分不清游戏与视频，窗口化游戏又会漏。既然做不到稳定，就不放这个开关。
+- **就地更新需要目录可写**：程序放在 Program Files 又没有以管理员运行时会改为打开下载页；MSIX / 商店版只能由商店更新。
 - **独占全屏不可见**：本程序非注入式，不挂钩游戏画面。独占全屏下 Windows 不合成叠加窗口，浮窗无法显示，改用无边框窗口 / 窗口化全屏。
 - **FT 是帧间隔，不是出屏延迟**：不含渲染排队、合成、扫描与面板响应，不能当输入延迟或端到端延迟用。
 - **反作弊 / 安全软件**可能拦截 ETW，帧数不可用。界面会直说「采集被拦截」，退出游戏后自动恢复，也可在面板点「恢复」重建。
@@ -74,7 +75,7 @@
 
 ## 下载与使用
 
-1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.0.exe`。
+1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.1.exe`。
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 
@@ -85,6 +86,17 @@
 **权限**　帧数依赖 ETW 的 DXGI 事件。拒绝提权时程序照常运行，CPU / 内存 / 显存可用，帧数与 1% Low 显示 `N/A`，不会伪造数据。账号已在本地 **Performance Log Users** 组的可免提权采集。
 
 ## 更新记录
+
+### v1.2.1（相对 v1.2.0）
+
+**新增**
+
+- 一键更新：发现新版本后直接下载、校验、替换并重启，不用自己去找文件。
+
+**说明**
+
+- 下载后先核对字节数与发布说明里的 sha256，不合格的文件立即删除，不会装上来。
+- 商店版（MSIX）和程序目录不可写时不执行就地替换，改为打开下载页并说明原因。
 
 ### v1.2.0（相对 v1.1.0）
 

@@ -10,16 +10,19 @@ using PerfOverlay.Services;
 namespace PerfOverlay.Views
 {
     /// <summary>
-    /// 版本与更新：报当前版本，按需向 GitHub 查一次最新版本。
+    /// 版本与更新：报当前版本，按需向 GitHub 查一次最新版本；有新版可以就地替换并重启。
     ///
-    /// 只有「查」和「跳转」两个动作，下载与替换交给用户自己 —— 程序常驻托盘,
-    /// 自动替换正在运行的 exe 会跟单实例互斥体、提权进程和 ETW 采集打架。
+    /// 替换不是「删掉旧 exe 再写新的」—— 正在运行的映像被系统锁着，删不掉。
+    /// 实际顺序是旧 exe 改名 .old → 新文件占回原名 → 启动新进程（--takeover）→ 自身退出，
+    /// .old 由下一次启动清理。见 UpdateChecker.SwapExecutable。
     /// </summary>
     public partial class AboutWindow : Window
     {
         private bool _busy;
+        private bool _applying;
+        private UpdateResult _last;
 
-        /// <summary>诊断用：底部三个按钮（左：打开 GitHub；右：前往下载 + 检查更新）。</summary>
+        /// <summary>诊断用：底部三个按钮（左：打开 GitHub；右：立即更新 + 检查更新）。</summary>
         public System.Windows.FrameworkElement[] ActionButtons()
         {
             return new System.Windows.FrameworkElement[] { BtnRepo, BtnDownload, BtnCheck };
@@ -70,6 +73,7 @@ namespace PerfOverlay.Views
             catch (Exception) { }
 
             _busy = false;
+            _last = r;
             BtnCheck.IsEnabled = true;
             BtnCheck.Content = L10n.T("L.CheckAgain");
 
@@ -113,6 +117,102 @@ namespace PerfOverlay.Views
         private void OnCheckUpdate(object sender, RoutedEventArgs e)
         {
             StartCheck();
+        }
+
+        /// <summary>
+        /// 就地更新：下载 → 校验 → 替换 → 重启。
+        /// 做不到就地替换时（商店版 / 目录只读 / 没有 exe 资产）退回打开下载页，并把原因说清楚 ——
+        /// 这是「条件不满足」，不是「更新失败」，两者要分开报。
+        /// </summary>
+        private async void OnApplyUpdate(object sender, RoutedEventArgs e)
+        {
+            if (_applying || _busy) return;
+            var r = _last;
+            if (r == null || !r.HasUpdate) return;
+
+            string reason;
+            if (string.IsNullOrEmpty(r.AssetUrl))
+            {
+                SetStatus(L10n.T("L.UpdNoAsset"), "#FFC0392B", "#FFE08A80");
+                OpenUrl(UpdateChecker.ReleasesUrl);
+                return;
+            }
+            if (!UpdateChecker.CanSelfUpdate(out reason))
+            {
+                SetStatus(reason, "#FFC0392B", "#FFE08A80");
+                OpenUrl(UpdateChecker.ReleasesUrl);
+                return;
+            }
+
+            string exe = UpdateChecker.CurrentExePath;
+            if (string.IsNullOrEmpty(exe)) return;
+            // 必须落在同目录：跨卷时最后的 File.Move 会失败
+            string tmp = exe + ".new";
+
+            _applying = true;
+            BtnDownload.IsEnabled = false;
+            BtnCheck.IsEnabled = false;
+            BtnDownload.Content = L10n.T("L.Updating");
+            SetStatus(L10n.F("L.UpdDownloading", 0), "#FF2C6BF0", "#FF2C6BF0");
+
+            string error = "";
+            int shown = -1;
+            bool downloaded = await Task.Run(delegate
+            {
+                string inner;
+                bool ok = UpdateChecker.Download(r.AssetUrl, tmp, r.AssetSize, r.Sha256, 45000,
+                    delegate(int pct)
+                    {
+                        if (pct == shown) return;
+                        shown = pct;
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            SetStatus(L10n.F("L.UpdDownloading", pct), "#FF2C6BF0", "#FF2C6BF0");
+                        }));
+                    }, out inner);
+                error = inner;
+                return ok;
+            });
+
+            if (!downloaded)
+            {
+                Fail(error);
+                return;
+            }
+
+            SetStatus(L10n.T("L.UpdApplying"), "#FF2C6BF0", "#FF2C6BF0");
+
+            string backup;
+            if (!UpdateChecker.SwapExecutable(exe, tmp, out backup, out error))
+            {
+                UpdateChecker.TryDeleteQuiet(tmp);
+                Fail(error);
+                return;
+            }
+
+            SetStatus(L10n.T("L.UpdRestarting"), "#FF1F9D55", "#FF5CC98B");
+
+            if (!UpdateChecker.LaunchUpdated(exe, out error))
+            {
+                // 新进程没起来：把旧文件改回来，别让用户面前只剩一个没在跑的新 exe
+                UpdateChecker.Rollback(exe, backup);
+                Fail(error);
+                return;
+            }
+
+            // 新进程已起来，带 --takeover 等互斥体；这里立刻退出让路
+            try { Application.Current.Shutdown(0); }
+            catch (Exception) { }
+        }
+
+        /// <summary>下载/替换失败：按钮回到可重试状态，原因留在状态行，不弹第二个窗。</summary>
+        private void Fail(string error)
+        {
+            _applying = false;
+            BtnDownload.IsEnabled = true;
+            BtnCheck.IsEnabled = true;
+            BtnDownload.Content = L10n.T("L.UpdateNow");
+            SetStatus(L10n.F("L.UpdFailed", error), "#FFC0392B", "#FFE08A80");
         }
 
         private void OnOpenDownload(object sender, RoutedEventArgs e)
