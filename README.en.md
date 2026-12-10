@@ -89,14 +89,7 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 
 ### v1.2.1 (vs v1.2.0)
 
-**Added**
-
-- One-click update: when a new version is found, it is downloaded, verified, swapped in and restarted — no manual file handling.
-
-**Notes**
-
-- The download is checked against the asset size and the sha256 published in the release notes; anything that fails is deleted immediately.
-- Store (MSIX) builds and folders that are not writable skip the in-place swap, open the download page, and say why.
+Version-number-only release: identical to v1.2.0 in behaviour. It exists so a real cross-version update (v1.2.0 → v1.2.1) can be exercised.
 
 ### v1.2.0 (vs v1.1.0)
 
@@ -104,6 +97,7 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 
 - Reorderable metrics: arrange all ten freely, left column top-down then the right column; applied and remembered on drop. The clock can be reordered like any other item.
 - Custom metric names: rename via the name bubble, mirrored to the overlay instantly, with one-click restore.
+- One-click update: when a new version is found, it is downloaded, verified, swapped in and restarted — no manual file handling.
 
 **Improved**
 
@@ -117,6 +111,8 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Notes**
 
 - No "auto-hide in games"; see [Known limitations](#known-limitations).
+- The download is checked against the asset size and the sha256 published in the release notes; anything that fails is deleted immediately.
+- Store (MSIX) builds and folders that are not writable skip the in-place swap, open the download page, and say why.
 
 ## Third-party components
 

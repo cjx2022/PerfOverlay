@@ -17,6 +17,8 @@ dist/
 
 # 发布过程的临时物（release notes 本身留档，URL 不存）
 _release/*.txt
+# 发布产物不入库：1.4 MB 二进制进 git 只会把仓库撑大，留档靠 Release 资产
+_release/*.exe
 
 # 打包与临时文件
 *.zip
