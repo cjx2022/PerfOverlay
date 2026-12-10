@@ -61,32 +61,53 @@ namespace PerfOverlay.Services
                 sb.AppendLine("   正常文件  = " + (good ? "通过 OK" : "误拒 FAIL") + "  [size=" + newBytes.Length + " sha=" + sha.Substring(0, 8) + "…]");
                 if (!good) fails++;
 
-                // ---- 2. 替换：旧名让位 → 新文件占回原名 ----
-                string backup;
-                bool swapped = UpdateChecker.SwapExecutable(cur, neu, out backup, out error);
-                bool swappedOk = swapped
-                                 && File.Exists(cur) && Sha256Hex(File.ReadAllBytes(cur)) == sha
-                                 && File.Exists(backup) && Sha256Hex(File.ReadAllBytes(backup)) == Sha256Hex(oldBytes)
-                                 && !File.Exists(neu);
-                sb.AppendLine("   替换      = " + (swappedOk ? "旧→.old / 新占原名 / 临时文件消失 OK" : "FAIL " + error));
-                if (!swappedOk) fails++;
+                // ---- 2. 替换：新文件落成「新版本文件名」，旧文件让位成 .old ----
+                // 这一段的重点已经从「占回原名」改成「文件名跟着版本走」：
+                // PerfOverlay.exe → PerfOverlay-9.9.9.exe，旧名只剩 .old 残骸。
+                string target = "PerfOverlay-9.9.9.exe";
+                string landed, backup;
+                bool swapped = UpdateChecker.SwapExecutable(cur, neu, target, out landed, out backup, out error);
+                bool landedOk = swapped
+                                && File.Exists(landed)
+                                && Path.GetFileName(landed) == target
+                                && Sha256Hex(File.ReadAllBytes(landed)) == sha
+                                && !File.Exists(cur)
+                                && File.Exists(backup) && Sha256Hex(File.ReadAllBytes(backup)) == Sha256Hex(oldBytes)
+                                && !File.Exists(neu);
+                sb.AppendLine("   替换改名  = " + (landedOk
+                    ? "旧→" + Path.GetFileName(backup) + " / 新占 " + target + " / 旧名消失 OK"
+                    : "FAIL " + error));
+                if (!landedOk) fails++;
 
-                // ---- 3. 回滚：新进程起不来时恢复原文件 ----
-                UpdateChecker.Rollback(cur, backup);
+                // ---- 3. 回滚：新进程起不来时连名带文件都恢复 ----
+                UpdateChecker.Rollback(landed, backup, cur);
                 bool rolledBack = File.Exists(cur)
                                   && Sha256Hex(File.ReadAllBytes(cur)) == Sha256Hex(oldBytes)
-                                  && !File.Exists(backup);
-                sb.AppendLine("   回滚      = " + (rolledBack ? "恢复原文件 OK" : "FAIL"));
+                                  && !File.Exists(backup) && !File.Exists(landed);
+                sb.AppendLine("   回滚      = " + (rolledBack ? "恢复原文件名与原文件 OK" : "FAIL"));
                 if (!rolledBack) fails++;
 
-                // ---- 4. 下次启动清理 .old（含多次失败堆积）----
+                // ---- 4. 下次启动清理 .old：当前名的、以及上一代别的版本名留下的 ----
                 File.WriteAllBytes(cur + ".old", oldBytes);
                 File.WriteAllBytes(cur + ".old.1", oldBytes);
-                UpdateChecker.CleanupOldFiles(dir, ExeName);
+                File.WriteAllBytes(Path.Combine(dir, "PerfOverlay-9.9.9.exe.old"), oldBytes);
+                UpdateChecker.CleanupOldFiles(dir, target);
                 bool cleaned = !File.Exists(cur + ".old")
-                               && !File.Exists(cur + ".old.1");
-                sb.AppendLine("   清理 .old = " + (cleaned ? "全部删除 OK" : "仍有残留 FAIL"));
+                               && !File.Exists(cur + ".old.1")
+                               && !File.Exists(Path.Combine(dir, "PerfOverlay-9.9.9.exe.old"));
+                sb.AppendLine("   清理 .old = " + (cleaned ? "含跨版本残骸全部删除 OK" : "仍有残留 FAIL"));
                 if (!cleaned) fails++;
+
+                // ---- 4b. 目标名解析：优先用资产名，缺了才按版本兜底 ----
+                string n1 = UpdateChecker.TargetFileName("PerfOverlay-1.3.0.exe", "1.3.0", "PerfOverlay-1.2.0.exe");
+                string n2 = UpdateChecker.TargetFileName("", "v1.3.0", "PerfOverlay-1.2.0.exe");
+                string n3 = UpdateChecker.TargetFileName("PerfOverlay-1.3.0.msix", "", "PerfOverlay-1.2.0.exe");
+                bool nameOk = n1 == "PerfOverlay-1.3.0.exe" && n2 == "PerfOverlay-1.3.0.exe"
+                              && n3 == "PerfOverlay-1.2.0.exe";
+                sb.AppendLine("   目标名    = " + (nameOk
+                    ? "资产名优先 / 无资产名按版本兜底 / 非 exe 回退当前名 OK"
+                    : "FAIL [" + n1 + "|" + n2 + "|" + n3 + "]"));
+                if (!nameOk) fails++;
 
                 // ---- 5. 当前程序目录是否允许就地替换 ----
                 string reason;
@@ -220,25 +241,34 @@ namespace PerfOverlay.Services
             }
 
             bool ok = true;
-            string tmp = exe + ".new";
+            string oldName = Path.GetFileName(exe);
+            // local 模式拿一个假版本当目标名，专门验「文件名跟着版本变」这条；
+            // 联网模式用资产真名，那才是用户装完会看到的文件名。
+            string targetName = local
+                ? UpdateChecker.TargetFileName("", "9.9.9", oldName)
+                : UpdateChecker.TargetFileName("", "", oldName);
+            string tmp = Path.Combine(Path.GetDirectoryName(exe), targetName + ".new");
             string error = "";
             string latestTag = "";
 
             if (local)
             {
-                // 拿自身的副本当「新版本」。这里要验的不是网络，而是三条文件系统事实：
-                // 运行中的 exe 能否改名、新文件能否占回原名、新进程能否起来并清掉 .old。
+                // 拿自身的副本当「新版本」。这里要验的不是网络，而是四条文件系统事实：
+                // 运行中的 exe 能否改名、新文件能否落到新名字上、旧名是否消失、新进程能否起来并清掉 .old。
                 try { File.Copy(exe, tmp, true); }
                 catch (Exception ex2) { error = ex2.Message; ok = false; }
-                sb.AppendLine("   预备     = " + (ok ? "OK  已复制自身为 .new" : "FAIL " + error));
+                sb.AppendLine("   预备     = " + (ok ? "OK  已复制自身为 " + Path.GetFileName(tmp) : "FAIL " + error));
                 if (!ok) fails++;
             }
             else
             {
                 var r = UpdateChecker.Check(15000);
                 latestTag = r.Latest;
+                targetName = UpdateChecker.TargetFileName(r.AssetName, r.Latest, oldName);
+                tmp = Path.Combine(Path.GetDirectoryName(exe), targetName + ".new");
                 sb.AppendLine("   latest = " + r.Latest + " / current = " + r.Current
-                              + " / hasUpdate = " + r.HasUpdate);
+                              + " / hasUpdate = " + r.HasUpdate
+                              + " / 目标名 = " + targetName);
                 if (r.Failed || r.AssetUrl == "")
                 {
                     sb.AppendLine("   查询失败 = " + (r.Error == "" ? "没有 exe 资产地址" : r.Error));
@@ -256,38 +286,48 @@ namespace PerfOverlay.Services
             if (ok)
             {
                 string nameBefore = Path.GetFileName(exe);
-                string backup;
-                bool swapped = UpdateChecker.SwapExecutable(exe, tmp, out backup, out error);
+                string landed, backup;
+                bool swapped = UpdateChecker.SwapExecutable(exe, tmp, targetName, out landed, out backup, out error);
                 sb.AppendLine("   替换     = " + (swapped
-                    ? "OK  旧文件 → " + Path.GetFileName(backup)
+                    ? "OK  " + nameBefore + " → " + Path.GetFileName(landed)
+                      + "，旧名让位为 " + Path.GetFileName(backup)
                     : "FAIL " + error));
                 if (!swapped) fails++;
                 else
                 {
-                    // 用户明确要求：升级后磁盘上的文件名不跟着变（还是他当初下载的那个名字）。
-                    // 这条只能看磁盘，不能靠「SwapExecutable 看起来是占回原名」推断。
-                    string nameAfter = Path.GetFileName(exe);
-                    bool sameName = string.Equals(nameBefore, nameAfter, StringComparison.OrdinalIgnoreCase);
-                    sb.AppendLine("   文件名   = " + nameAfter + (sameName ? "  与原文件名一致 OK" : "  FAIL 改名了"));
-                    if (!sameName) fails++;
+                    // 用户明确要求：更新后磁盘上的文件名要换成新版本的文件名。
+                    // 这条只能看磁盘，不能靠「SwapExecutable 传了 targetName」推断。
+                    string nameAfter = Path.GetFileName(landed);
+                    bool renamed = string.Equals(nameBefore, targetName, StringComparison.OrdinalIgnoreCase)
+                                   || (File.Exists(landed)
+                                       && string.Equals(nameAfter, targetName, StringComparison.OrdinalIgnoreCase)
+                                       && !File.Exists(Path.Combine(Path.GetDirectoryName(exe), nameBefore)));
+                    sb.AppendLine("   文件名   = " + nameAfter + (renamed
+                        ? "  为目标名 OK（旧名已消失）"
+                        : "  FAIL 仍是旧名"));
+                    if (!renamed) fails++;
 
                     int pid;
-                    // 真实升级路径要把 --updated 带上，新进程才会弹「已更新到 vX」的提示；
-                    // local 模式没有「新版本」这个概念，不带。
-                    string extra = local ? "--noelevate" : "--noelevate --updated " + latestTag;
-                    bool launched = UpdateChecker.LaunchUpdated(exe, out pid, out error, extra);
+                    // 真实升级路径要把 --updated / --from / --renamed 都带上，新进程才会弹
+                    // 「更新成功」弹窗；local 模式也用假版本号走一遍，验弹窗链路本身通不通。
+                    string extra = local
+                        ? "--noelevate --updated 9.9.9 --from " + UpdateChecker.CurrentVersion
+                          + " --renamed \"" + nameBefore + "\""
+                        : "--noelevate --updated " + latestTag + " --from " + UpdateChecker.CurrentVersion
+                          + " --renamed \"" + nameBefore + "\"";
+                    bool launched = UpdateChecker.LaunchUpdated(landed, out pid, out error, extra);
                     sb.AppendLine("   启动     = " + (launched
                         ? "OK  pid=" + pid + "（本进程随后退出，由它清理 .old）"
                         : "FAIL " + error));
                     if (!launched)
                     {
-                        UpdateChecker.Rollback(exe, backup);
+                        UpdateChecker.Rollback(landed, backup, exe);
                         fails++;
                     }
                     else
                     {
                         sb.AppendLine("   待验证   = 新进程启动后 " + Path.GetFileName(backup) + " 应被删除"
-                                      + (local ? "" : "，并弹出「已更新到 v" + latestTag + "」提示"));
+                                      + "，并弹出「更新成功」弹窗");
                     }
                 }
             }
@@ -300,6 +340,85 @@ namespace PerfOverlay.Services
                     sb.ToString(), Encoding.UTF8);
             }
             catch (Exception) { }
+            Console.WriteLine(sb.ToString());
+            return fails == 0 ? 0 : 2;
+        }
+
+        /// <summary>
+        /// 开机启动项跟随改名：更新把 exe 换成新文件名后，HKCU\...\Run 里的旧路径会让自启失效。
+        ///
+        /// 会**临时**改写用户真实的 Run 值，所以全程 try/finally：先备份原值，写一个指向
+        /// 不存在路径的假值，跑一次 RepointIfNeeded，断言被重指到当前 exe，最后无论成败都恢复原状
+        /// （原来没有这个值就删掉）。跑出来的结论直接看注册表，不看返回值。
+        /// </summary>
+        public static int RunRepoint()
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+            const string Name = "PerfOverlay";
+            object original = null;
+            bool hadValue = false;
+
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (k == null) { Console.WriteLine("取不到 Run 键"); return 2; }
+                    original = k.GetValue(Name, null);
+                    hadValue = original != null;
+                    sb.AppendLine("开机启动重指探针");
+                    sb.AppendLine("   原值     = " + (hadValue ? "\"" + original + "\"" : "（未设置）"));
+
+                    // 假装上一版留下的旧路径
+                    k.SetValue(Name, "\"C:\\no-such-dir\\PerfOverlay-1.2.0.exe\" --startup",
+                               Microsoft.Win32.RegistryValueKind.String);
+                }
+
+                bool repointed = StartupHelper.RepointIfNeeded();
+                string now = "";
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, false))
+                    now = k == null ? "" : (k.GetValue(Name, "") as string ?? "");
+
+                string self = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+                bool okNow = now.IndexOf(self, StringComparison.OrdinalIgnoreCase) >= 0
+                             && now.IndexOf("--startup", StringComparison.OrdinalIgnoreCase) >= 0;
+                sb.AppendLine("   重指     = " + (repointed ? "执行了" : "未执行 FAIL"));
+                sb.AppendLine("   现值     = " + now);
+                sb.AppendLine("   断言     = " + (okNow ? "已指向当前 exe 且带 --startup OK" : "仍指向旧路径 FAIL"));
+                if (!repointed || !okNow) fails++;
+
+                // 已经是正确值了，再跑一次不该重复写（写成 false 才算「条件判断有效」）
+                bool again = StartupHelper.RepointIfNeeded();
+                sb.AppendLine("   重复调用 = " + (again ? "又写了一次 FAIL" : "不再动 OK"));
+                if (again) fails++;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("   异常: " + ex.Message);
+                fails++;
+            }
+            finally
+            {
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, true))
+                    {
+                        if (k != null)
+                        {
+                            if (hadValue)
+                                k.SetValue(Name, original, Microsoft.Win32.RegistryValueKind.String);
+                            else
+                                k.DeleteValue(Name, false);
+                        }
+                    }
+                    sb.AppendLine("   已恢复   = " + (hadValue ? "写回原值" : "删除测试值"));
+                }
+                catch (Exception ex) { sb.AppendLine("   恢复失败 = " + ex.Message); fails++; }
+            }
+
+            sb.AppendLine();
+            sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : "SUMMARY: FAIL (" + fails + ")");
             Console.WriteLine(sb.ToString());
             return fails == 0 ? 0 : 2;
         }

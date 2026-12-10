@@ -135,7 +135,12 @@
     <sys:String x:Key="L.UpdDownloading">正在下载新版本… {0}%</sys:String>
     <sys:String x:Key="L.UpdApplying">正在替换程序文件…</sys:String>
     <sys:String x:Key="L.UpdRestarting">已更新，正在重启…</sys:String>
-    <sys:String x:Key="L.UpdatedToast">已更新到 v{0}，文件名保持不变</sys:String>
+    <sys:String x:Key="L.UpdateDoneTitle">更新成功</sys:String>
+    <sys:String x:Key="L.UpdateDoneBody">已从 v{0} 更新到 v{1}。</sys:String>
+    <sys:String x:Key="L.UpdateDoneFile">程序文件：{0}</sys:String>
+    <sys:String x:Key="L.UpdateDoneTip">文件名已随版本更新，桌面或任务栏的旧快捷方式需重新指向它。</sys:String>
+    <sys:String x:Key="L.OpenFolder">打开所在文件夹</sys:String>
+    <sys:String x:Key="L.Ok">好的</sys:String>
     <sys:String x:Key="L.UpdFailed">更新失败：{0}</sys:String>
     <sys:String x:Key="L.UpdSizeMismatch">下载不完整（{0} / {1} 字节），请重试</sys:String>
     <sys:String x:Key="L.UpdHashMismatch">文件校验不通过，已删除，请重试</sys:String>

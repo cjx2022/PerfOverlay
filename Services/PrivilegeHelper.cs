@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -277,6 +278,64 @@ namespace PerfOverlay.Services
         public static bool Apply(bool enabled)
         {
             return enabled ? Enable() : Disable();
+        }
+
+        /// <summary>
+        /// 开机启动的 Run 值里写着完整的 exe 路径。更新把文件名换了以后，这条路径就指向
+        /// 一个不存在的文件 —— 用户以为「开机自启」还开着，实际开机什么都不会发生。
+        /// 所以每次启动都比一次：值存在但指向的 exe 不是自己/已经不存在，就重写成当前路径。
+        /// 只在值本来存在时才动，绝不替用户新开自启。
+        /// </summary>
+        public static bool RepointIfNeeded()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey, false))
+                {
+                    if (k == null) return false;
+                    var v = k.GetValue(ValueName) as string;
+                    if (string.IsNullOrEmpty(v)) return false;
+
+                    string recorded = ExtractExePath(v);
+                    string self = Process.GetCurrentProcess().MainModule.FileName;
+                    if (recorded == "" || string.Equals(recorded, self, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    if (File.Exists(recorded) && SameName(recorded, self)) return false;
+
+                    return Enable();
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>从 `"C:\x\PerfOverlay-1.2.0.exe" --startup` 里取出 exe 路径。</summary>
+        private static string ExtractExePath(string command)
+        {
+            try
+            {
+                string s = (command ?? "").Trim();
+                if (s.StartsWith("\"", StringComparison.Ordinal))
+                {
+                    int end = s.IndexOf('"', 1);
+                    return end > 1 ? s.Substring(1, end - 1) : "";
+                }
+                int sp = s.IndexOf(" --", StringComparison.Ordinal);
+                return sp > 0 ? s.Substring(0, sp).Trim() : s;
+            }
+            catch (Exception) { return ""; }
+        }
+
+        private static bool SameName(string a, string b)
+        {
+            try
+            {
+                return string.Equals(Path.GetFileName(a), Path.GetFileName(b),
+                                     StringComparison.OrdinalIgnoreCase)
+                       && string.Equals(Path.GetDirectoryName(Path.GetFullPath(a)),
+                                        Path.GetDirectoryName(Path.GetFullPath(b)),
+                                        StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
         }
     }
 }

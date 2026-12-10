@@ -1,0 +1,63 @@
+<Window x:Class="PerfOverlay.Views.UpdateDoneWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PerfOverlay"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="False"
+        Background="{DynamicResource PageBg}"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        Width="448"
+        SizeToContent="Height"
+        FontFamily="{StaticResource UiFont}"
+        Foreground="{DynamicResource TextPrimary}"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Ideal">
+
+    <!-- 不透明窗口而不是透明卡片：透明窗口上的 Effect / 半透明底会让文字丢 ClearType，
+         而弹窗的全部价值就是「这几行字看得清」。边框自己画，圆角交给窗口以外的区域不存在
+         这个事实——直角边框，靠 1px 描边和留白取悦眼睛，不做假的圆角。 -->
+    <Border BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1" Padding="20,18,20,16">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 标题行：绿勾 + 更新成功 -->
+            <StackPanel Grid.Row="0" Orientation="Horizontal">
+                <Border Width="22" Height="22" CornerRadius="11" Background="#FF1F9D55"
+                        VerticalAlignment="Center">
+                    <Path Data="M0,5 L3.8,9 L10.8,1" Stroke="White" StrokeThickness="2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock x:Name="TxtTitle" FontSize="15" FontWeight="SemiBold" Margin="10,0,0,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" />
+            </StackPanel>
+
+            <StackPanel Grid.Row="1" Margin="0,14,0,0">
+                <TextBlock x:Name="TxtBody" FontSize="12.5" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextPrimary}" />
+                <TextBlock x:Name="TxtFile" FontSize="12.5" Margin="0,8,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextPrimary}" />
+                <TextBlock x:Name="TxtTip" FontSize="11.5" Margin="0,8,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextSecondary}" />
+            </StackPanel>
+
+            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right"
+                        Margin="0,18,0,0">
+                <Button x:Name="BtnFolder" Content="{DynamicResource L.OpenFolder}"
+                        Style="{StaticResource GhostButton}" Padding="12,6" Margin="0,0,8,0"
+                        Click="OnOpenFolder" />
+                <Button x:Name="BtnOk" Content="{DynamicResource L.Ok}"
+                        Style="{StaticResource PrimaryButton}" Padding="18,6"
+                        Click="OnOk" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

@@ -321,20 +321,124 @@ namespace PerfOverlay.Services
         }
 
         /// <summary>
-        /// 用新文件替换正在运行的这个 exe。
+        /// 新版本落到磁盘上该叫什么名字。
         ///
-        /// Windows 不允许删除正在运行的映像，但**允许在同一卷内改名**它。所以顺序是：
-        /// 旧 exe → .old（改名不是删除）→ 新文件 → 正式名 → 启动新进程。
-        /// 任何一步失败都反方向回滚，绝不让用户只剩一个 .old。
+        /// 优先用发布资产的真名（`PerfOverlay-1.2.1.exe`）—— 那才是用户点下载会拿到的名字，
+        /// 装完和官网给的完全一致。资产名缺失或不合规时按「PerfOverlay-版本.exe」兜底，
+        /// 再不行才沿用当前名。只用文件名，绝不让 URL 里的路径跑进本地目录。
+        /// </summary>
+        public static string TargetFileName(string assetName, string latest, string fallbackName)
+        {
+            string n = "";
+            try { n = Path.GetFileName((assetName ?? "").Trim()); }
+            catch (Exception) { n = ""; }
+            if (n.Length > 4 && n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                && n.IndexOfAny(new[] { '\\', '/', ':', '*' }) < 0)
+                return n;
+
+            if (!string.IsNullOrEmpty(latest))
+            {
+                string v = latest.Trim().TrimStart('v', 'V');
+                if (v.Length > 0 && v.IndexOfAny(new[] { '\\', '/', ':', '*', '?' }) < 0)
+                {
+                    string prod = ProductPrefix(Path.GetFileName(fallbackName ?? ""));
+                    if (prod == "") prod = "PerfOverlay";
+                    return prod + "-" + v + ".exe";
+                }
+            }
+
+            string fb = "";
+            try { fb = Path.GetFileName(fallbackName ?? ""); }
+            catch (Exception) { fb = ""; }
+            return fb;
+        }
+
+        /// <summary>
+        /// 「PerfOverlay-1.2.0」→「PerfOverlay」：去掉尾部版本数字段，拿到产品族前缀。
+        /// 清理旧文件时靠它认出「同一个程序的其他版本」，而不是误删别人的 exe.old。
+        /// 认不出（本来就没有版本段、或前缀太短）就返回空，调用方跳过族扫描。
+        /// </summary>
+        private static string ProductPrefix(string exeName)
+        {
+            try
+            {
+                string stem = Path.GetFileNameWithoutExtension(exeName ?? "");
+                var m = Regex.Match(stem, @"^(.*?)[\-_ .]?[vV]?\d+(\.\d+)*$");
+                if (!m.Success) return "";
+                string p = m.Groups[1].Value.TrimEnd('-', '_', '.', ' ');
+                return p.Length >= 3 ? p : "";
+            }
+            catch (Exception) { return ""; }
+        }
+
+        private static bool IsSamePath(string a, string b)
+        {
+            try
+            {
+                return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
+                                     StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>
+        /// 把下载好的新文件落成「新版本应有的文件名」，并让正在运行的旧 exe 让位。
+        ///
+        /// Windows 不允许删除正在运行的映像，但**允许在同一卷内改名**它。顺序是刻意的：
+        ///   ① 新文件先放到目标名（这步失败，旧 exe 一根毫毛都没动，最坏等于什么都没发生）
+        ///   ② 旧 exe → .old（改名不是删除；失败就把刚放好的新文件删掉，回到零改动）
+        ///   ③ 由调用方启动目标文件
+        /// 目标名与当前名相同时（资产名不带版本号）退化成「占回原名」，行为与旧版一致。
         /// 真正的删除交给下一次启动的 CleanupOldFiles()（那时旧进程已退出、文件不再被锁）。
         /// </summary>
-        public static bool SwapExecutable(string currentExe, string newExe,
-                                          out string backupPath, out string error)
+        public static bool SwapExecutable(string currentExe, string newFile, string targetName,
+                                          out string targetPath, out string backupPath, out string error)
         {
+            targetPath = "";
             backupPath = currentExe + ".old";
             error = "";
+            try
+            {
+                string dir = Path.GetDirectoryName(currentExe);
+                if (string.IsNullOrEmpty(dir)) { error = L10n.T("L.UpdNoPath"); return false; }
+                if (string.IsNullOrEmpty(targetName)) targetName = Path.GetFileName(currentExe);
+                targetPath = Path.Combine(dir, targetName);
+            }
+            catch (Exception ex)
+            {
+                error = L10n.F("L.UpdRenameFailed", Short(ex.Message));
+                return false;
+            }
+
             try { if (File.Exists(backupPath)) File.Delete(backupPath); }
             catch (Exception) { }
+
+            bool sameName = IsSamePath(targetPath, currentExe);
+
+            if (!sameName)
+            {
+                // 目标位置上的同名旧文件（上次半途而废、或用户手动放的）必须先清掉，
+                // 否则 File.Move 直接失败。清不掉说明被别的进程占着，此时报错不前进。
+                if (File.Exists(targetPath))
+                {
+                    try { File.Delete(targetPath); }
+                    catch (Exception ex)
+                    {
+                        error = L10n.F("L.UpdRenameFailed", Short(ex.Message));
+                        return false;
+                    }
+                }
+            }
+
+            try
+            {
+                File.Move(newFile, targetPath);
+            }
+            catch (Exception ex)
+            {
+                error = L10n.F("L.UpdRenameFailed", Short(ex.Message));
+                return false;
+            }
 
             try
             {
@@ -342,22 +446,22 @@ namespace PerfOverlay.Services
             }
             catch (Exception ex)
             {
+                // 旧 exe 没能让位：把刚落成的新文件撤掉，别留两个并存的身份
+                if (!sameName) TryDeleteQuiet(targetPath);
                 error = L10n.F("L.UpdRenameFailed", Short(ex.Message));
                 return false;
             }
 
-            try
-            {
-                File.Move(newExe, currentExe);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = L10n.F("L.UpdRenameFailed", Short(ex.Message));
-                try { if (!File.Exists(currentExe)) File.Move(backupPath, currentExe); }
-                catch (Exception) { }
-                return false;
-            }
+            return true;
+        }
+
+        /// <summary>旧版两参调用（目标名与当前名相同）的兼容入口，自检与老探针用。</summary>
+        public static bool SwapExecutable(string currentExe, string newFile,
+                                          out string backupPath, out string error)
+        {
+            string landed;
+            return SwapExecutable(currentExe, newFile, Path.GetFileName(currentExe),
+                                  out landed, out backupPath, out error);
         }
 
         /// <summary>启动新 exe。带 --takeover：新进程要等旧进程释放单实例互斥体再继续。</summary>
@@ -420,8 +524,22 @@ namespace PerfOverlay.Services
             {
                 if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(exeName)) return;
                 if (!Directory.Exists(dir)) return;
+
+                // ① 本次更新留下的：<新文件名>.old
                 foreach (var f in Directory.GetFiles(dir, exeName + ".old*"))
                 {
+                    try { File.Delete(f); } catch (Exception) { }
+                }
+
+                // ② 历史上别的版本名留下的：PerfOverlay-1.1.0.exe.old
+                //    没有这一条，「文件名随版本变」之后就永远没人来收拾上一代的残骸（当前名对不上）。
+                //    限定产品族前缀 + 必须形如 *.exe.old，别人的 exe.old 不会被碰。
+                string prefix = ProductPrefix(exeName);
+                if (prefix == "") return;
+                foreach (var f in Directory.GetFiles(dir, prefix + "*"))
+                {
+                    string leaf = Path.GetFileName(f);
+                    if (leaf.IndexOf(".exe.old", StringComparison.OrdinalIgnoreCase) < 0) continue;
                     try { File.Delete(f); } catch (Exception) { }
                 }
             }
@@ -457,18 +575,30 @@ namespace PerfOverlay.Services
         }
 
         /// <summary>
-        /// 替换后新进程没起来：把 .old 改回原名，恢复成能跑的原文件。
+        /// 替换后新进程没起来：删掉刚落成的新文件，把 .old 改回原名，恢复成能跑的原文件。
+        /// landed 与 restoreTo 相同（同名替换）时就是「删新文件 → 改回原名」。
         /// </summary>
-        public static void Rollback(string currentExe, string backup)
+        public static void Rollback(string landed, string backup, string restoreTo)
         {
             try
             {
                 if (!File.Exists(backup)) return;
-                try { if (File.Exists(currentExe)) File.Delete(currentExe); }
+                if (!IsSamePath(landed, restoreTo))
+                {
+                    try { if (File.Exists(landed)) File.Delete(landed); }
+                    catch (Exception) { }
+                }
+                try { if (File.Exists(restoreTo)) File.Delete(restoreTo); }
                 catch (Exception) { }
-                File.Move(backup, currentExe);
+                File.Move(backup, restoreTo);
             }
             catch (Exception) { }
+        }
+
+        /// <summary>两参版：目标名与原名相同（旧调用点与自检用）。</summary>
+        public static void Rollback(string currentExe, string backup)
+        {
+            Rollback(currentExe, backup, currentExe);
         }
 
         public static void TryDeleteQuiet(string path)

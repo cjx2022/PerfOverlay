@@ -113,8 +113,9 @@ Version-number-only release: identical to v1.2.0 in behaviour. It exists so a re
 - No "auto-hide in games"; see [Known limitations](#known-limitations).
 - The download is checked against the asset size and the sha256 published in the release notes; anything that fails is deleted immediately.
 - Store (MSIX) builds and folders that are not writable skip the in-place swap, open the download page, and say why.
-- After a successful update a toast appears in the bottom-right corner: "Updated to vX — file name unchanged".
-- The swap keeps the original file name, so the exe on disk is not renamed by an update; check the version in "Version & updates".
+- The exe name follows the version: installing `PerfOverlay-1.2.0.exe` and updating to 1.2.1 leaves `PerfOverlay-1.2.1.exe` on disk. The old file is renamed `.old` and removed on the next start.
+- Because the name changes, old desktop or taskbar shortcuts must be re-pointed; the startup entry follows the new path automatically.
+- A "Update complete" window appears after a successful update, naming both versions and the new file name, with an "Open folder" button.
 
 ## Third-party components
 

@@ -214,6 +214,13 @@ namespace PerfOverlay
                 return;
             }
 
+            // ---- 开机启动重指探针：临时写一个指向旧路径的 Run 值，验 RepointIfNeeded 会改到当前 exe ----
+            if (HasArg(e.Args, "--repoint-probe"))
+            {
+                Shutdown(UpdateProbe.RunRepoint());
+                return;
+            }
+
             // ---- 自检模式：只采样一次并写报告，不开任何窗口 ----
             if (HasArg(e.Args, "--selftest"))
             {
@@ -452,8 +459,11 @@ namespace PerfOverlay
                                   + ((HasArg(e.Args, "--temp-probe") || HasArg(e.Args, "--lhm-probe")) ? " --temp-probe" : "")
                                   + (HasArg(e.Args, "--latency-test") ? " --latency-test " + (ArgValue(e.Args, "--latency-test") ?? "") : "")
                                   // --updated 必须透传：更新后如果是普通权限，进程会先转交给提权实例，
-                                  // 那一次重启把参数丢掉，「已更新到 vX」的提示就永远不会出现。
+                                  // 那一次重启把参数丢掉，「更新成功」的弹窗就永远不会出现。
+                                  // --from / --renamed 同理：丢一个，弹窗就会少一行或说错话。
                                   + (HasArg(e.Args, "--updated") ? " --updated " + (ArgValue(e.Args, "--updated") ?? "") : "")
+                                  + (HasArg(e.Args, "--from") ? " --from " + (ArgValue(e.Args, "--from") ?? "") : "")
+                                  + (HasArg(e.Args, "--renamed") ? " --renamed " + (ArgValue(e.Args, "--renamed") ?? "") : "")
                                   + (HasArg(e.Args, "--sw") ? " --sw" : "");
                 string elevErr = PrivilegeHelper.RestartElevated(elevArgs);
                 if (elevErr == null)
@@ -523,6 +533,11 @@ namespace PerfOverlay
             // 上次更新把旧 exe 改名成了 .old，此刻旧进程已退出、文件解锁，顺手清掉。
             // 放在互斥体仲裁之后：多开时让先拿到实例的那个去删，避免互相抢。
             UpdateChecker.CleanupOldFiles();
+
+            // 更新后 exe 换了文件名，开机启动的 Run 值仍指着旧路径 —— 不重指，用户会以为自启还开着。
+            // 只在值本来就存在时才改，不替用户新开自启。
+            if (StartupHelper.RepointIfNeeded())
+                LogInfo("Startup", "开机启动项已重指到当前 exe（更新改了文件名）");
 
             _settings = SettingsStore.Load();
             if (!_settings.FirstRunDone) _settings.FirstRunDone = true;
@@ -654,14 +669,19 @@ namespace PerfOverlay
             HookSystemTheme();
             InitHotkey();
 
-            // 更新后重启的这一次（旧进程带 --updated <版本> 拉起的新进程）：
-            // 必须明确告诉用户「已经换成新版了」，因为就地替换是「占回原名」，
-            // 文件夹里还是 PerfOverlay-1.2.0.exe —— 不说的话用户会以为没更新成功。
+            // 更新后重启的这一次（旧进程带 --updated <新版本> 拉起的新进程）：
+            // 必须明确告诉用户「已经换成新版了」——更新是自己换掉自己再重启，中间没有任何可见过程，
+            // 不弹这个窗，用户只会觉得程序自己关了一下又开了。
             string updatedTo = ArgValue(e.Args, "--updated");
             if (!string.IsNullOrEmpty(updatedTo))
             {
-                LogInfo("Updated", "已更新到 v" + updatedTo + "，弹一次性提示");
-                Views.UpdateToastWindow.ShowUpdated(updatedTo);
+                string from = ArgValue(e.Args, "--from");
+                string renamed = ArgValue(e.Args, "--renamed");
+                LogInfo("Updated", "已更新到 v" + updatedTo
+                                   + (string.IsNullOrEmpty(from) ? "" : "（原 v" + from + "）")
+                                   + (string.IsNullOrEmpty(renamed) ? "" : "，旧文件名 " + renamed)
+                                   + "，弹更新成功弹窗");
+                Views.UpdateDoneWindow.ShowDone(from, updatedTo, renamed);
             }
             // 采集初始化里有三件慢事：Gpu.Initialize（PDH 建查询）、ClearResidualSessions
             // （枚举并删除残留 ETW 会话，内部还要停 200ms 给内核回收）、Frames.Start（起 PresentMon 子进程）。
@@ -3856,6 +3876,7 @@ namespace PerfOverlay
                 || HasArg(args, "--update-probe")
                 || HasArg(args, "--update-download-test")
                 || HasArg(args, "--update-apply-test")
+                || HasArg(args, "--repoint-probe")
                 || HasArg(args, "--selftest")
                 || HasArg(args, "--measure")
                 || HasArg(args, "--measure-settings")

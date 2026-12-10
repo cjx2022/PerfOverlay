@@ -146,8 +146,12 @@ namespace PerfOverlay.Views
 
             string exe = UpdateChecker.CurrentExePath;
             if (string.IsNullOrEmpty(exe)) return;
+            string oldName = System.IO.Path.GetFileName(exe);
+            // 新版本落到磁盘上用它的发行名（PerfOverlay-1.2.1.exe），不是「占回旧名」。
+            // 下载临时文件也跟着目标名走，最后一步才是同卷 rename。
+            string targetName = UpdateChecker.TargetFileName(r.AssetName, r.Latest, oldName);
             // 必须落在同目录：跨卷时最后的 File.Move 会失败
-            string tmp = exe + ".new";
+            string tmp = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(exe), targetName + ".new");
 
             _applying = true;
             BtnDownload.IsEnabled = false;
@@ -182,8 +186,8 @@ namespace PerfOverlay.Views
 
             SetStatus(L10n.T("L.UpdApplying"), "#FF2C6BF0", "#FF2C6BF0");
 
-            string backup;
-            if (!UpdateChecker.SwapExecutable(exe, tmp, out backup, out error))
+            string landed, backup;
+            if (!UpdateChecker.SwapExecutable(exe, tmp, targetName, out landed, out backup, out error))
             {
                 UpdateChecker.TryDeleteQuiet(tmp);
                 Fail(error);
@@ -192,13 +196,15 @@ namespace PerfOverlay.Views
 
             SetStatus(L10n.T("L.UpdRestarting"), "#FF1F9D55", "#FF5CC98B");
 
-            // --updated：让新进程启动后给一条「已更新到 vX」的一次性提示。
-            // 替换用的是「占回原名」，所以磁盘上的文件名不会变 —— 提示里必须写明这点，
-            // 否则用户回到文件夹看到还是 1.2.0.exe，会以为更新没生效。
-            if (!UpdateChecker.LaunchUpdated(exe, out error, "--updated " + r.Latest))
+            // --updated：让新进程启动后弹「更新成功」的弹窗（版本从哪到哪、文件名换成了什么）。
+            // --from / --renamed 让弹窗能把话说全：只给新版本号，用户看不出「1.2.0 → 1.2.1」。
+            string args = "--updated " + r.Latest
+                          + " --from " + UpdateChecker.CurrentVersion
+                          + " --renamed \"" + oldName + "\"";
+            if (!UpdateChecker.LaunchUpdated(landed, out error, args))
             {
                 // 新进程没起来：把旧文件改回来，别让用户面前只剩一个没在跑的新 exe
-                UpdateChecker.Rollback(exe, backup);
+                UpdateChecker.Rollback(landed, backup, exe);
                 Fail(error);
                 return;
             }

@@ -135,7 +135,12 @@
     <sys:String x:Key="L.UpdDownloading">Downloading the new version… {0}%</sys:String>
     <sys:String x:Key="L.UpdApplying">Replacing the executable…</sys:String>
     <sys:String x:Key="L.UpdRestarting">Updated — restarting…</sys:String>
-    <sys:String x:Key="L.UpdatedToast">Updated to v{0} — file name unchanged</sys:String>
+    <sys:String x:Key="L.UpdateDoneTitle">Update complete</sys:String>
+    <sys:String x:Key="L.UpdateDoneBody">Updated from v{0} to v{1}.</sys:String>
+    <sys:String x:Key="L.UpdateDoneFile">Program file: {0}</sys:String>
+    <sys:String x:Key="L.UpdateDoneTip">The file name now follows the version — old desktop or taskbar shortcuts must point to it again.</sys:String>
+    <sys:String x:Key="L.OpenFolder">Open folder</sys:String>
+    <sys:String x:Key="L.Ok">OK</sys:String>
     <sys:String x:Key="L.UpdFailed">Update failed: {0}</sys:String>
     <sys:String x:Key="L.UpdSizeMismatch">Incomplete download ({0} of {1} bytes), please retry</sys:String>
     <sys:String x:Key="L.UpdHashMismatch">Checksum mismatch — the file was deleted, please retry</sys:String>
