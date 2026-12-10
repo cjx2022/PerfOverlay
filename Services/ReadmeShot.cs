@@ -61,12 +61,37 @@ namespace PerfOverlay.Services
                     using (var darkPanel = RenderPanel(ThemeManager.Dark))
                         Save(darkPanel, Path.Combine(outDir, "console-dark.png"), DarkBackdrop);
 
+                    // 单出改名小窗：三枚按钮是代码写的，不走 XAML 预览，
+                    // 只有把它单独渲染出来才能确认它不是系统灰方块。
+                    using (var namePopup = RenderNamePopup())
+                        Save(namePopup, Path.Combine(outDir, "name-popup.png"), CanvasBackdrop);
+
                     return heroPath;
                 }
             }
             finally
             {
                 ThemeManager.Apply(prev);
+            }
+        }
+
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// 截图前让 WPF 把动画跑完。开关滑块的 IsChecked 动画是 180ms，
+        /// Show + UpdateLayout 之后立刻 Snap 会抓到滑块停在轨道中间的半成品；
+        /// 靠"再跑一次"或肉眼看不出，必须显式等一小会儿并持续泵 dispatcher。
+        /// </summary>
+        private static void Settle(int ms)
+        {
+            var until = System.DateTime.UtcNow.AddMilliseconds(ms);
+            while (System.DateTime.UtcNow < until)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                    new System.Action(() => frame.Continue = false),
+                    System.Windows.Threading.DispatcherPriority.Background);
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
             }
         }
 
@@ -84,6 +109,7 @@ namespace PerfOverlay.Services
             w.Opacity = 0;              // 必须在 Show 之前置 0，否则窗口会闪一下
             w.Show();
             w.UpdateLayout();
+            Settle(320);
 
             // 用真实观感的示例数值，比一排 N/A 更能说明这是什么东西
             w.UpdateMetrics(new MetricsSnapshot
@@ -162,6 +188,8 @@ namespace PerfOverlay.Services
             w.MoveOffscreen();
             w.Show();
             w.UpdateLayout();
+            Settle(320);               // 等开关滑块走完 180ms 动画，再补一次布局
+            w.UpdateLayout();
 
             var bmp = Snap(w.Content as Visual);
             w.CloseForShutdown();
@@ -197,6 +225,26 @@ namespace PerfOverlay.Services
             };
         }
 
+        private static Bitmap RenderNamePopup()
+        {
+            var w = new SettingsWindow();
+            w.Bind(PanelSettings(ThemeManager.Light));
+            w.ShowActivated = false;
+            w.Opacity = 0;
+            w.MoveOffscreen();
+            w.Show();
+            w.UpdateLayout();
+            Settle(320);
+            w.OpenNamePopupForAudit("fps");
+            w.UpdateLayout();
+            Settle(320);
+            var visual = w.NamePopupVisualForAudit("fps");
+            visual.UpdateLayout();
+            var bmp = Snap(visual);
+            w.CloseForShutdown();
+            return bmp;
+        }
+
         /// <summary>按配图状态开一张离屏面板（不抢焦点、不显示）；调用方负责 CloseForShutdown。</summary>
         private static SettingsWindow OpenPanel(string theme)
         {
@@ -206,6 +254,8 @@ namespace PerfOverlay.Services
             w.Opacity = 0;
             w.MoveOffscreen();
             w.Show();
+            w.UpdateLayout();
+            Settle(320);
             w.UpdateLayout();
             return w;
         }

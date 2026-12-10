@@ -45,6 +45,7 @@ namespace PerfOverlay
 
         private DispatcherTimer _saveTimer;
         private DispatcherTimer _hideTrimTimer;
+
         private DateTime _lastTrimUtc = DateTime.MinValue;
         private int _uiPending;
         // 最近一帧数据。浮窗藏着时不碰 UI，重新显示要立刻回填，否则会空一秒。
@@ -260,6 +261,13 @@ namespace PerfOverlay
                 try { ReadmeShot.Compose(dir); }
                 catch (Exception ex) { LogError("Shot", ex); code = 2; }
                 Shutdown(code);
+                return;
+            }
+
+            // ---- 真实鼠标拖动诊断：开真窗口、写几何与每次 MouseMove 的落点，等外部用真鼠标拖 ----
+            if (HasArg(e.Args, "--drag-live"))
+            {
+                RunDragLiveProbe(e.Args);
                 return;
             }
 
@@ -1199,6 +1207,72 @@ namespace PerfOverlay
             Shutdown(fails == 0 ? 0 : 2);
         }
 
+        /// <summary>
+        /// 真实鼠标拖动诊断：开一个真窗口（可见、可交互），把 MetricHost / 各模块的
+        /// DIP 与屏幕坐标写进日志，然后等外部用真鼠标从左键按下到抬起拖一遍。
+        ///
+        /// 为什么非要用真鼠标：前四轮都在离屏探针里「喂坐标」，探针里判据自洽、
+        /// 断言全绿，真实窗口里却错位。分歧只可能出在探针喂进去的东西与真实事件
+        /// 之间的差异（坐标空间、DPI、格子的真实尺寸、动画中途的实际布局）。
+        /// 所以这里只记录、不判定。
+        /// </summary>
+        private void RunDragLiveProbe(string[] args)
+        {
+            string path = ArgValue(args, "--drag-log")
+                          ?? Path.Combine(Path.GetTempPath(), "perfoverlay-drag.txt");
+            try { File.Delete(path); } catch (Exception) { }
+            SettingsWindow.DragTracePath = path;
+            // 探针默认不写用户配置：真实拖动会走 SetOrder → Emit → 延时落盘。
+            // --drag-save 时才放行，用来端到端验「拖完真的存进 settings.json」。
+            SettingsStore.SaveSuppressed = !HasArg(args, "--drag-save");
+
+            int hold = 60;
+            int parsed;
+            if (int.TryParse(ArgValue(args, "--drag-hold") ?? "", out parsed) && parsed >= 10) hold = parsed;
+            int left = 60, top = 60;
+            if (int.TryParse(ArgValue(args, "--drag-x") ?? "", out parsed)) left = parsed;
+            if (int.TryParse(ArgValue(args, "--drag-y") ?? "", out parsed)) top = parsed;
+
+            var w = new SettingsWindow();
+            w.Bind(SettingsStore.Load());
+            w.SetScreens(null, 0);
+            // --drag-save：按真实链路接上「面板改了 → 存配置」，否则探针里 Emit 没人接、
+            // 存盘这一步根本不会发生（正常运行时由 ShowSettings 接这条线）。
+            if (!SettingsStore.SaveSuppressed)
+                w.SettingsChanged += (s, cfg) => SettingsStore.Save(cfg);
+            w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Left = left;
+            w.Top = top;
+            w.Show();
+            w.UpdateLayout();
+
+            // 复现用户场景的初始顺序（--drag-order cpu,ft,mem 时按给定值铺；
+            // 缺省保持用户已保存的顺序，避免"验的是另一个面板"）。
+            string forced = ArgValue(args, "--drag-order");
+            if (!string.IsNullOrEmpty(forced))
+            {
+                var wanted = new System.Collections.Generic.List<string>();
+                foreach (var k in forced.Split(',')) if (k.Trim().Length > 0) wanted.Add(k.Trim());
+                foreach (var k in w.SettingsForAudit.OrderedKeys()) if (!wanted.Contains(k)) wanted.Add(k);
+                w.SettingsForAudit.SetOrder(wanted);
+                w.RebuildMetricOrderForAudit();
+                w.UpdateLayout();
+            }
+            w.Activate();
+
+            w.DragLogGeometry("ready");
+            SettingsWindow.DragTraceStatic("ready order=[" + string.Join(",", w.SettingsForAudit.OrderedKeys()) + "]");
+
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(hold) };
+            t.Tick += (s, a) =>
+            {
+                t.Stop();
+                SettingsWindow.DragTraceStatic("hold expired");
+                Shutdown(0);
+            };
+            t.Start();
+        }
+
         private void RunMeasureSettings()
         {
             var sb = new System.Text.StringBuilder();
@@ -1217,7 +1291,11 @@ namespace PerfOverlay
             double winW = w.ActualWidth;
             double winH = w.ActualHeight;
             var need = w.MeasureContentHeight();
-            int scrollers = CountVisuals<System.Windows.Controls.ScrollViewer>(w);
+            // 判据是「没有能滚的东西」，不是「ScrollViewer 数量为 0」：
+            // 每个 TextBox 的默认模板里就带一个 ScrollViewer（PART_ContentHost），
+            // v1.2.0 加了 9 个改名输入框之后，按类型计数必然误报 9 个 ——
+            // 那 9 个是输入框内部的滚动宿主，与「整块面板要拿滚动条才装得下」无关。
+            int scrollers = CountScrollHosts(w);
 
             double dpi;
             try { dpi = Media.VisualTreeHelper.GetDpi(w).DpiScaleY; } catch (Exception) { dpi = 1.0; }
@@ -1322,17 +1400,29 @@ namespace PerfOverlay
                 bool gone = w.ScreenSegElement.Visibility != System.Windows.Visibility.Visible;
                 var sRow = w.PosRowElement;
                 var sHk = w.HotkeyBoxElement;
+                var sHkRow = w.HotkeyRowElement;
                 var sRowPos = sRow.TranslatePoint(new System.Windows.Point(0, 0), w);
                 var sHkPos = sHk.TranslatePoint(new System.Windows.Point(0, 0), w);
+                var sHkRowPos = sHkRow.TranslatePoint(new System.Windows.Point(0, 0), w);
                 double sRowRight = sRowPos.X + sRow.ActualWidth;
-                double sHkRight = sHkPos.X + sHk.ActualWidth;
+                double sHkRight = sHkRowPos.X + sHkRow.ActualWidth;
+                // 模式段撤掉之后，热键框自己就占满这一行，直接比框的右端即可。
                 bool rightTied = Math.Abs(sRowRight - sHkRight) <= 1.0;
-                bool wideEnough = sHk.ActualWidth >= 200.0;
+                // 左端由 PosRow 的 Stretch 保证：单屏少掉屏幕切换段时按钮组会变窄，
+                // 靠右对齐排就会比输入框左端缩进 40 多 DIP。只断言右端是抓不到的。
+                bool leftTied = Math.Abs(sHkPos.X - sRowPos.X) <= 1.0;
+                // 框够不够宽，看的是「最长的常见组合写进去会不会被省略号截掉」，不是拍一个 DIP 数字：
+                // 单屏时屏幕切换段消失，这一行会跟着缩水，靠 MinWidth 兜底（见 XAML 注释）。
+                double comboW = TextWidthDip("Ctrl+Alt+Shift+F12", 12, FontWeights.Normal);
+                double sHkInner = sHk.ActualWidth - 18.0;      // 左右 margin 8 + 边框 1
+                bool wideEnough = sHkInner >= comboW;
 
-                singleOk = gone && rightTied && wideEnough;
-                singleDetail = string.Format("段 {0} / 右端对齐 {1}（排 {2:0.0} vs 框 {3:0.0}）/ 热键框宽 {4:0.0} ≥200 {5}",
+                singleOk = gone && rightTied && leftTied && wideEnough;
+                singleDetail = string.Format(
+                    "段 {0} / 右端对齐 {1}（排 {2:0.0} vs 行 {3:0.0}）/ 左端对齐 {4}（{5:0.0} vs {6:0.0}）/ 框内 {7:0.0} ≥ 最长组合 {8:0.0} {9}",
                     gone ? "隐藏" : "仍在", rightTied ? "OK" : "FAIL", sRowRight, sHkRight,
-                    sHk.ActualWidth, wideEnough ? "OK" : "FAIL");
+                    leftTied ? "OK" : "FAIL", sHkPos.X, sRowPos.X,
+                    sHkInner, comboW, wideEnough ? "OK" : "FAIL");
             }
             finally
             {
@@ -1383,16 +1473,21 @@ namespace PerfOverlay
             // 看着像两个不相干的控件；而「撑满」在截图里毫无异常，只有量左端才暴露。
             // 1.2.0 起对齐基准从「左上…右上」三枚按钮改成整排（排头多了屏幕切换段）。
             var hk = w.HotkeyBoxElement;            var hkPos = hk.TranslatePoint(new System.Windows.Point(0, 0), w);
+            var hkRow = w.HotkeyRowElement;
+            var hkRowPos = hkRow.TranslatePoint(new System.Windows.Point(0, 0), w);
             var rowFe = w.PosRowElement;
             var rowPos = rowFe.TranslatePoint(new System.Windows.Point(0, 0), w);
             double rowLeft = rowPos.X;
             double rowRight = rowPos.X + rowFe.ActualWidth;
             double behaviorRight = rects[2].Right - 15.0;   // 卡片左右内边距 15
-            bool hkInside = hkPos.X + hk.ActualWidth <= behaviorRight + 0.5;
+            bool hkRowInside = hkRowPos.X + hkRow.ActualWidth <= behaviorRight + 0.5;
             bool hkRightAligned = Math.Abs((hkPos.X + hk.ActualWidth) - rowRight) <= 1.0;
             bool hkLeftAligned = Math.Abs(hkPos.X - rowLeft) <= 1.0;
-            bool hkWide = hk.ActualWidth >= 120.0;
-            if (!hkInside || !hkRightAligned || !hkLeftAligned || !hkWide) fails++;
+            double hkComboW = TextWidthDip("Ctrl+Alt+Shift+F12", 12, FontWeights.Normal);
+            double hkInner = hk.ActualWidth - 18.0;
+            bool hkWide = hkInner >= hkComboW;
+            bool hotkeyOk = hkRowInside && hkRightAligned && hkLeftAligned && hkWide;
+            if (!hotkeyOk) fails++;
 
             // 主题三档：带缩略图之后明显变宽，最容易「跟随系统」被挤窄或顶出卡片右界。
             // 缩略图是固定尺寸的 Border，一旦被压缩会变成一条竖线，光看截图不一定看得出来。
@@ -1576,80 +1671,151 @@ namespace PerfOverlay
             if (!subOk) fails++;
             sb.AppendLine("   子窗排版   = " + subDetail + " => " + (subOk ? "OK" : "FAIL"));
 
-            // 「显示项目」两列布局：列内左对齐、左右同一行顶对齐、两列不重叠、
-            // 每个开关的文字都放得下（Switch 模板固定占 40 DIP 轨道 + 12 DIP 内边距）。
-            // 只看截图容易漏掉「文字被压窄一点点」这种问题，这里按 rect 与实测字宽断言。
-            var metricBoxes = w.MetricSwitches();
-            var mbRect = new System.Windows.Rect[metricBoxes.Length];
-            for (int i = 0; i < metricBoxes.Length; i++)
+            // ---- 「显示项目」：v1.2.0 起是 10 个可拖动模块（UniformGrid 两列）----
+            // 断言按用户要的三件事写：
+            //   1) 逻辑顺序 = 左列自上而下 0..4，再右列自上而下 5..9（同一顺序也是浮窗顺序）；
+            //   2) 组内（开关/名称气泡）与组外（模块之间）间距恒定，且没有三横线手柄；
+            //   3) 改名不会把模块挤变形 —— 气泡宽度固定，长名字只在气泡内省略。
+            // 老断言（写死下标 5 的「左右各 5 项」、固定行距）在模块化之后已经失效，
+            // 它量的是「两列网格」，而现在是「两列模块」。
+            var modules = w.MetricModules();
+            var modRect = new System.Windows.Rect[modules.Length];
+            for (int i = 0; i < modules.Length; i++)
             {
-                var p = metricBoxes[i].TranslatePoint(new System.Windows.Point(0, 0), w);
-                mbRect[i] = new System.Windows.Rect(p.X, p.Y, metricBoxes[i].ActualWidth, metricBoxes[i].ActualHeight);
+                var p = modules[i].TranslatePoint(new System.Windows.Point(0, 0), w);
+                modRect[i] = new System.Windows.Rect(p.X, p.Y, modules[i].ActualWidth, modules[i].ActualHeight);
+            }
+            int modCount = modules.Length;
+            bool modCountOk = modCount == 10;
+
+            // 两列：所有模块的左缘只允许落在两个值上（1.25 DPI 的量化误差 0.8 DIP，容差给 1）
+            bool modTwoCols = modCount >= 2;
+            double colLeft0 = modCount > 0 ? modRect[0].Left : 0;
+            double colLeft1 = modCount > 1 ? modRect[1].Left : 0;
+            if (modCount >= 2 && colLeft1 - colLeft0 < 40) modTwoCols = false;
+
+            // 逐个模块核对「网格坐标」：第 i 个必须落在第 i%2 列、第 i/2 行
+            bool modGrid = modTwoCols;
+            bool modEqualW = true;
+            var gridBad = new StringBuilder();
+            double rowPitch = 0;
+            for (int i = 0; i < modCount; i++)
+            {
+                int wantCol = i % 2;
+                int wantRow = i / 2;
+                double wantLeft = wantCol == 0 ? colLeft0 : colLeft1;
+                if (Math.Abs(modRect[i].Left - wantLeft) > 1.0)
+                {
+                    modGrid = false;
+                    gridBad.AppendFormat("#{0}(左{1:0.0}≠{2:0.0}) ", i, modRect[i].Left, wantLeft);
+                }
+                // 行号对应的 Top 基准取该行首列那个模块
+                int baseIdx = wantRow * 2;
+                if (baseIdx < modCount && Math.Abs(modRect[i].Top - modRect[baseIdx].Top) > 1.0)
+                {
+                    modGrid = false;
+                    gridBad.AppendFormat("#{0}(上{1:0.0}≠{2:0.0}) ", i, modRect[i].Top, modRect[baseIdx].Top);
+                }
+                if (Math.Abs(modRect[i].Width - modRect[0].Width) > 1.0) modEqualW = false;
+                if (i >= 2 && rowPitch == 0) rowPitch = modRect[2].Top - modRect[0].Top;
             }
 
-            bool colA = true, colB = true, rowsTied = true, textFits = true;
+            // 行距恒定：同一列上相邻两行的间距必须处处相同（模块少写一个 Margin 只会让下面那项贴上来）
+            bool modRowsEven = true;
+            var rowGapDetail = new StringBuilder();
+            double[] colGapsX = new double[Math.Max(0, modCount / 2 - 1)];
+            for (int r = 1; r * 2 + 1 < modCount; r++)
+            {
+                double g = modRect[r * 2].Top - modRect[(r - 1) * 2].Top;
+                if (Math.Abs(g - rowPitch) > 0.5)
+                {
+                    modRowsEven = false;
+                    rowGapDetail.AppendFormat("行{0}距{1:0.0}≠{2:0.0} ", r, g, rowPitch);
+                }
+                if (r < colGapsX.Length) colGapsX[r] = g;
+            }
+            // 列间空隙：模块宽度 + 空隙 = 两列左缘之差（7 DIP 是模块右边距，两侧拼起来是一条缝）
+            double colPitch = modCount >= 2 ? colLeft1 - colLeft0 : 0;
+            double colGapDip = colPitch - (modCount >= 2 ? modRect[0].Width : 0);
+
+            // 模块之间不许重叠（改名把格子挤宽、或 Margin 写成负数时最先出现的就是这个）
+            bool modApart = true;
+            for (int i = 0; i < modCount && modApart; i++)
+            {
+                for (int j = i + 1; j < modCount; j++)
+                {
+                    var a = modRect[i];
+                    var b = modRect[j];
+                    if (a.Left < b.Right - 0.5 && b.Left < a.Right - 0.5
+                        && a.Top < b.Bottom - 0.5 && b.Top < a.Bottom - 0.5)
+                    {
+                        modApart = false;
+                        gridBad.AppendFormat("重叠#{0}-#{1} ", i, j);
+                        break;
+                    }
+                }
+            }
+
+            // 文字够不够、名称框有没有跑到模块外面、开关有没有被名称框挤窄
+            bool metTextFits = true, metInside = true;
             var tight = new StringBuilder();
-            // 0.9.7 加了第五个开关之后是 10 项：左右各 5 项，两列一一对应
-            // （左列第 5 项 = FT 帧时，0.9.8 起取代原来的显示延迟，位置与数量都没变）。
-            // 早先是 9 项（左 4 右 5），左列多一项后这个下标必须跟着改 ——
-            // 写死 4 的话右列起点会落到左列第 5 项上，直接报成「两列错位」。
-            const int leftCol = 5;
-            for (int i = 0; i < leftCol && i + leftCol < mbRect.Length; i++)
+            for (int i = 0; i < modCount; i++)
             {
-                if (Math.Abs(mbRect[i].Left - mbRect[0].Left) > 0.5) colA = false;
-                if (Math.Abs(mbRect[i + leftCol].Left - mbRect[leftCol].Left) > 0.5) colB = false;
-                if (Math.Abs(mbRect[i].Top - mbRect[i + leftCol].Top) > 0.5) rowsTied = false;
-            }
-            for (int i = leftCol; i < mbRect.Length; i++)
-            {
-                if (Math.Abs(mbRect[i].Left - mbRect[leftCol].Left) > 0.5) colB = false;
-            }
-            for (int i = 0; i < metricBoxes.Length; i++)
-            {
-                var cb = metricBoxes[i] as System.Windows.Controls.CheckBox;
-                string label = (cb == null || cb.Content == null) ? "" : cb.Content.ToString();
-                double avail = mbRect[i].Width - 40 - 12;
+                string key = w.MetricKeyOf(modules[i]);
+                var cbx = w.MetricSwitchFor(key) as System.Windows.Controls.CheckBox;
+                if (cbx == null) { metInside = false; tight.Append("缺开关:").Append(key).Append(' '); continue; }
+                string label = cbx.Content == null ? "" : cbx.Content.ToString();
                 double needW = TextWidthDip(label, 13, FontWeights.Normal);
+                double avail = cbx.ActualWidth - 40 - 12;      // 轨道占 40，内边距 12
                 if (needW > avail + 0.5)
                 {
-                    textFits = false;
-                    tight.Append(string.Format("{0}({1:0.0}>{2:0.0}) ", label, needW, avail));
+                    metTextFits = false;
+                    tight.AppendFormat("{0}({1:0.0}>{2:0.0}) ", label, needW, avail);
                 }
-                if (mbRect[i].Left < rects[0].Left - 0.5 || mbRect[i].Right > rects[0].Right + 0.5) textFits = false;
-            }
-            // 列间要有实际空隙：贴在一起就等于没有分栏
-            double colGapDip = mbRect[leftCol].Left - mbRect[0].Right;
-            bool colsApart = colGapDip >= 8.0;
 
-            // 行距必须处处相同。只断言「列内左对齐 + 同行顶对齐」抓不到这个：
-            // 某一项少写一个 Margin，它只会让**下面那一项**贴上来，横向坐标一个都不变。
-            // 这里逐段量相邻行的 Top 差，左右两列各自内部比一次，两列之间再比一次。
-            bool rowsEven = true;
-            var gapDetail = new StringBuilder();
-            double gapA = mbRect[1].Top - mbRect[0].Top;
-            double gapB = mbRect[leftCol + 1].Top - mbRect[leftCol].Top;
-            gapDetail.AppendFormat("左 {0:0.0} / 右 {1:0.0}", gapA, gapB);
-            for (int i = 0; i < leftCol - 1; i++)
-            {
-                double g = mbRect[i + 1].Top - mbRect[i].Top;
-                if (Math.Abs(g - gapA) > 0.5)
+                var cbPos = cbx.TranslatePoint(new System.Windows.Point(0, 0), w);
+                if (cbPos.X < modRect[i].Left - 0.5
+                    || cbPos.X + cbx.ActualWidth > modRect[i].Right + 0.5)
                 {
-                    rowsEven = false;
-                    gapDetail.AppendFormat(" 左列第{0}段={1:0.0}", i + 1, g);
+                    metInside = false;
+                    tight.Append("开关出格:").Append(key).Append(' ');
                 }
-            }
-            for (int i = leftCol; i < mbRect.Length - 1; i++)
-            {
-                double g = mbRect[i + 1].Top - mbRect[i].Top;
-                if (Math.Abs(g - gapB) > 0.5)
+                var box = w.MetricNameBoxFor(key);
+                if (box != null)
                 {
-                    rowsEven = false;
-                    gapDetail.AppendFormat(" 右列第{0}段={1:0.0}", i - leftCol + 1, g);
+                    var bp = box.TranslatePoint(new System.Windows.Point(0, 0), w);
+                    // 名称框必须在模块内、且不压到开关
+                    if (bp.X + box.ActualWidth > modRect[i].Right + 0.5 || bp.X < cbPos.X - 0.5)
+                    {
+                        metInside = false;
+                        tight.Append("名字框出格:").Append(key).Append(' ');
+                    }
                 }
+                if (modRect[i].Left < rects[0].Left - 0.5 || modRect[i].Right > rects[0].Right + 0.5)
+                    metInside = false;
             }
-            if (Math.Abs(gapA - gapB) > 0.5) rowsEven = false;
 
-            bool metricsOk = colA && colB && rowsTied && colsApart && rowsEven && textFits;
+            // 逻辑顺序 → 物理格：左列第 k 项在 #2k，右列第 k 项在 #(2(k-5)+1)。
+            // 只验「两列网格」不够 —— 上一版就是网格对了但顺序是行优先，被用户当场指出。
+            bool logicalGrid = true;
+            var logicalBad = new StringBuilder();
+            var logicalOrder = w.MetricOrderForAudit;
+            for (int k = 0; k < logicalOrder.Length; k++)
+            {
+                int want = k < 5 ? k * 2 : (k - 5) * 2 + 1;
+                int got = w.MetricPhysicalIndexForAudit(logicalOrder[k]);
+                if (got != want)
+                {
+                    logicalGrid = false;
+                    logicalBad.AppendFormat("{0}→#{1}≠#{2} ", logicalOrder[k], got, want);
+                }
+            }
+            int gripCount = w.MetricGripCount;
+            bool noGrip = gripCount == 0;
+            if (!logicalGrid || !noGrip) fails++;
+
+            bool metricsOk = modCountOk && modGrid && modEqualW && modRowsEven && modApart
+                             && metTextFits && metInside && logicalGrid && noGrip;
             if (!metricsOk) fails++;
 
             // 「行为」四项从竖排四行改成两列两行：列内左对齐、同一行顶对齐、列间有缝、
@@ -1813,9 +1979,9 @@ namespace PerfOverlay
             if (!colorGapOk) fails++;
             sb.AppendLine(string.Format("   文字色间距= {0:0.0} DIP（≥6）=> {1}",
                 colorGap, colorGapOk ? "OK" : "FAIL"));
-            sb.AppendLine(string.Format("   热键框    = x {0:0.0}..{1:0.0} / 按钮组 {2:0.0}..{3:0.0} / 卡右界 {4:0.0} / 宽 {5:0.0} => {6}",
-                hkPos.X, hkPos.X + hk.ActualWidth, posLeft, posRight, behaviorRight, hk.ActualWidth,
-                (hkInside && hkRightAligned && hkLeftAligned && hkWide) ? "OK" : "FAIL（左右未同时对齐或越界）"));
+            sb.AppendLine(string.Format("   热键框    = x {0:0.0}..{1:0.0} / 行右端 {2:0.0} / 按钮组右端 {3:0.0} / 卡右界 {4:0.0} / 框内 {5:0.0} ≥ {6:0.0} => {7}",
+                hkPos.X, hkPos.X + hk.ActualWidth, hkRowPos.X + hkRow.ActualWidth, rowRight, behaviorRight,
+                hkInner, hkComboW, hotkeyOk ? "OK" : "FAIL（未对齐、越界或写不下长组合）"));
             // ---- 底栏：四个按钮 + 左侧提示，必须都装得下、彼此不挤 ----
             // 按钮宽度随语言变（英文 "Reset defaults" 比「恢复默认」宽），
             // 给它们按双语更宽者定宽之后，右侧就变宽了 —— 左侧提示文字会被省略成 "Aut..."。
@@ -1861,11 +2027,18 @@ namespace PerfOverlay
             sb.AppendLine(string.Format("   横竖按钮  = 卡内 {0} / 与开关间距 {1:0.0} DIP / 同中线 {2}（右端 {3:0.0} ≤ {4:0.0}）=> {5}",
                 btnInside ? "OK" : "FAIL", outlineGapDip, btnCentered ? "OK" : "FAIL",
                 layoutBtnRight, appearanceRight, outlineRowOk ? "OK" : "FAIL"));
-            sb.AppendLine(string.Format("   显示项目两列 = 左列对齐 {0} / 右列对齐 {1} / 同行顶对齐 {2} / 行距一致 {3}({4}) / 列间 {5:0.0} DIP / 文字够 {6} => {7}",
-                colA ? "OK" : "FAIL", colB ? "OK" : "FAIL", rowsTied ? "OK" : "FAIL",
-                rowsEven ? "OK" : "FAIL", gapDetail,
-                colGapDip, textFits ? "OK" : "FAIL", metricsOk ? "OK" : "FAIL"));
-            if (!textFits && tight.Length > 0) sb.AppendLine("     放不下：" + tight.ToString().Trim());
+            sb.AppendLine(string.Format("   显示项目模块 = {0}/{1} 个 / 两列 {2} / 网格位次 {3} / 等宽 {4} / 行距一致 {5}({6:0.0}{7}) / 列间 {8:0.0} DIP / 不重叠 {9} / 文字够 {10} / 不出格 {11} => {12}",
+                modCount, 10, modTwoCols ? "OK" : "FAIL", modGrid ? "OK" : "FAIL",
+                modEqualW ? "OK" : "FAIL", modRowsEven ? "OK" : "FAIL", rowPitch,
+                rowGapDetail.Length > 0 ? " " + rowGapDetail.ToString().Trim() : "",
+                colGapDip, modApart ? "OK" : "FAIL", metTextFits ? "OK" : "FAIL", metInside ? "OK" : "FAIL",
+                metricsOk ? "OK" : "FAIL"));
+            sb.AppendLine(string.Format("   顺序映射    = 列优先 {0} / 手柄 {1} 枚（应为 0）{2} => {3}",
+                logicalGrid ? "OK" : "FAIL", gripCount, noGrip ? "" : " FAIL",
+                (logicalGrid && noGrip) ? "OK" : "FAIL"));
+            if (!logicalGrid) sb.AppendLine("     映射异常：" + logicalBad.ToString().Trim());
+            if (gridBad.Length > 0) sb.AppendLine("     网格异常：" + gridBad.ToString().Trim());
+            if (tight.Length > 0) sb.AppendLine("     放不下：" + tight.ToString().Trim());
             sb.AppendLine(string.Format("   行为两列  = 左列对齐 {0} / 右列对齐 {1} / 同行顶对齐 {2} / 列间 {3:0.0} DIP / 文字够 {4} => {5}",
                 bhColA ? "OK" : "FAIL", bhColB ? "OK" : "FAIL", bhRows ? "OK" : "FAIL",
                 bhGap, bhFits ? "OK" : "FAIL", behaviorOk ? "OK" : "FAIL"));
@@ -1874,48 +2047,77 @@ namespace PerfOverlay
             // ---- 开关「轨道」对齐 ----
             // CheckBox 的 Top 相同 ≠ 开关对齐：勾选框高度被内容撑开，同一行左右两个高度
             // 不等时（一边文字换行）Top 相同而轨道中心能差一截，肉眼就是「开关高低不平」。
-            // 这里量模板里那条 Track 的矩形，按行配对比中心，按列配对比左边缘。
-            var tracks = w.SwitchTracks();
-            var trRect = new System.Windows.Rect[tracks.Length];
-            for (int i = 0; i < tracks.Length; i++)
-            {
-                if (tracks[i] == null) { trRect[i] = System.Windows.Rect.Empty; continue; }
-                var p = tracks[i].TranslatePoint(new System.Windows.Point(0, 0), w);
-                trRect[i] = new System.Windows.Rect(p.X, p.Y, tracks[i].ActualWidth, tracks[i].ActualHeight);
-            }
-            // 索引约定：0-4 显示项目左列 / 5-9 右列 / 10-12 行为左列 / 11-13 行为右列
-            int[][] rowPairs = { new[]{0,5}, new[]{1,6}, new[]{2,7}, new[]{3,8}, new[]{4,9},
-                                 new[]{10,11}, new[]{12,13} };
+            // 显示项目改成模块后，判据从「按行按列配下标」换成「相对各自模块的偏移恒定」——
+            // 这个写法不依赖顺序，用户拖乱之后照样成立。
             int badRows = 0, badCols = 0;
             double trackMaxDy = 0, trackMaxDx = 0;
             var trackBad = new StringBuilder();
+
+            double refDx = double.NaN, refDy = double.NaN;
+            int trackChecked = 0;
+            for (int i = 0; i < modCount; i++)
+            {
+                string key = w.MetricKeyOf(modules[i]);
+                var tk = w.MetricTrackFor(key);
+                if (tk == null) { trackBad.Append("无轨道:" + key + " "); badCols++; continue; }
+                var tp = tk.TranslatePoint(new System.Windows.Point(0, 0), w);
+                double dx = tp.X - modRect[i].Left;
+                double dy = (tp.Y + tk.ActualHeight / 2) - (modRect[i].Top + modRect[i].Height / 2);
+                trackChecked++;
+                if (double.IsNaN(refDx)) { refDx = dx; refDy = dy; continue; }
+                if (Math.Abs(dx - refDx) > 0.5)
+                {
+                    badCols++;
+                    trackMaxDx = Math.Max(trackMaxDx, Math.Abs(dx - refDx));
+                    trackBad.AppendFormat("{0}(Δx={1:0.0}) ", key, dx - refDx);
+                }
+                if (Math.Abs(dy - refDy) > 0.5)
+                {
+                    badRows++;
+                    trackMaxDy = Math.Max(trackMaxDy, Math.Abs(dy - refDy));
+                    trackBad.AppendFormat("{0}(Δy={1:0.0}) ", key, dy - refDy);
+                }
+            }
+
+            // 「行为」四枚仍是两列两行：0/2 左列、1/3 右列，0/1 第一行、2/3 第二行
+            var behTracks = w.SwitchTracks();
+            var btRect = new System.Windows.Rect[behTracks.Length];
+            for (int i = 0; i < behTracks.Length; i++)
+            {
+                if (behTracks[i] == null) { btRect[i] = System.Windows.Rect.Empty; trackBad.Append("行为无轨道;"); badRows++; continue; }
+                var p = behTracks[i].TranslatePoint(new System.Windows.Point(0, 0), w);
+                btRect[i] = new System.Windows.Rect(p.X, p.Y, behTracks[i].ActualWidth, behTracks[i].ActualHeight);
+            }
+            int[][] rowPairs = { new[] { 0, 1 }, new[] { 2, 3 } };
+            int[][] colPairs = { new[] { 2, 0 }, new[] { 3, 1 } };
             foreach (var pr in rowPairs)
             {
-                if (trRect[pr[0]].IsEmpty || trRect[pr[1]].IsEmpty) { trackBad.Append("空矩形;"); badRows++; continue; }
-                double dy = Math.Abs((trRect[pr[0]].Top + trRect[pr[0]].Height / 2)
-                                   - (trRect[pr[1]].Top + trRect[pr[1]].Height / 2));
+                if (btRect[pr[0]].IsEmpty || btRect[pr[1]].IsEmpty) continue;
+                double dy = Math.Abs((btRect[pr[0]].Top + btRect[pr[0]].Height / 2)
+                                   - (btRect[pr[1]].Top + btRect[pr[1]].Height / 2));
                 if (dy > trackMaxDy) trackMaxDy = dy;
                 if (dy > 0.5)
                 {
-                    trackBad.Append(string.Format("行{0}-{1}(Δy={2:0.0}) ", pr[0], pr[1], dy));
+                    trackBad.AppendFormat("行为行{0}-{1}(Δy={2:0.0}) ", pr[0], pr[1], dy);
                     badRows++;
                 }
             }
-            // 同列左缘：显示项目 1..4 对 0 / 6..9 对 5；行为 12 对 10 / 13 对 11
-            int[][] colPairs = { new[]{1,0}, new[]{2,0}, new[]{3,0}, new[]{4,0},
-                                 new[]{6,5}, new[]{7,5}, new[]{8,5}, new[]{9,5},
-                                 new[]{12,10}, new[]{13,11} };
             foreach (var pr in colPairs)
             {
-                if (trRect[pr[0]].IsEmpty || trRect[pr[1]].IsEmpty) { trackBad.Append("空矩形;"); badCols++; continue; }
-                double dx = Math.Abs(trRect[pr[0]].Left - trRect[pr[1]].Left);
+                if (btRect[pr[0]].IsEmpty || btRect[pr[1]].IsEmpty) continue;
+                double dx = Math.Abs(btRect[pr[0]].Left - btRect[pr[1]].Left);
                 if (dx > trackMaxDx) trackMaxDx = dx;
-                if (dx > 0.5) { trackBad.Append(string.Format("列{0}-{1}(Δx={2:0.0}) ", pr[0], pr[1], dx)); badCols++; }
+                if (dx > 0.5)
+                {
+                    trackBad.AppendFormat("行为列{0}-{1}(Δx={2:0.0}) ", pr[0], pr[1], dx);
+                    badCols++;
+                }
             }
-            bool trackOk = badRows == 0 && badCols == 0;
+
+            bool trackOk = badRows == 0 && badCols == 0 && trackChecked == modCount;
             if (!trackOk) fails++;
-            sb.AppendLine(string.Format("   开关轨道  = 同行中心 {0:0.0} / 同列左缘 {1:0.0} DIP => {2}{3}",
-                trackMaxDy, trackMaxDx, trackOk ? "OK" : "FAIL",
+            sb.AppendLine(string.Format("   开关轨道  = 显示项 {0}/{1} 枚 / 同列左缘偏移 {2:0.0} / 同行中心偏移 {3:0.0} DIP => {4}{5}",
+                trackChecked, modCount, refDx, refDy, trackOk ? "OK" : "FAIL",
                 trackOk ? "" : "　" + trackBad.ToString().Trim()));
 
             sb.AppendLine(string.Format("   卡片标题  = 贴卡内左上 {0}/{1}（最大 dx {2:0.0} / dy {3:0.0}）=> {4}{5}",
@@ -2003,6 +2205,218 @@ namespace PerfOverlay
             if (!elevOk) fails++;
             sb.AppendLine(elevLine);
             sb.AppendLine();
+
+            // ---- v1.2.0 三项新功能：拖动排序 / 自定义显示名 / 全屏自动隐藏 ----
+            // 规矩是「当次新增的每一项都要有断言」。这三项都不改界面尺寸，
+            // 截图和排版数字都不会动，只能靠来回改一遍再读回来定案。
+            {
+                var set = w.SettingsForAudit;
+                string orderRawBefore = set.ItemOrder;
+                string fpsNameBefore = set.RawName("fps");
+                bool colBefore = set.ColumnLayout;
+                // 全开一遍：顺序与名字都只对「看得见的项」有意义，
+                // 用户关掉某项时，把它拖到第一位也不会出现在浮窗上 —— 断言会假红。
+                bool[] showBefore =
+                {
+                    set.ShowFps, set.ShowLowFps, set.ShowFrameTime, set.ShowCpu, set.ShowMemory,
+                    set.ShowVram, set.ShowGpu, set.ShowCpuTemp, set.ShowGpuTemp, set.ShowClock
+                };
+
+                var seqBefore = set.OrderedKeys();
+                string movedKey = "gt";                          // 末尾那一项，拖到最前
+                var seqAfter = w.MoveMetricForAudit(movedKey, 0);
+
+                // 1) 顺序：界面上第一位变了、设置里也变了、面板顺序与设置逐项一致
+                bool orderMoved = seqAfter.Length == 10 && seqAfter[0] == movedKey;
+                var seqSaved = set.OrderedKeys();
+                bool orderSaved = seqSaved.Count == 10 && seqSaved[0] == movedKey;
+                var orderFromPanel = w.MetricOrderForAudit;
+                bool orderMatchesPanel = orderFromPanel.Length == seqSaved.Count;
+                for (int i = 0; i < orderFromPanel.Length && orderMatchesPanel; i++)
+                    if (orderFromPanel[i] != seqSaved[i]) orderMatchesPanel = false;
+
+                // 2) 名字：超长名字被裁到 12 字，落盘 + 控件文字 + 浮窗标签三处一致
+                // 故意超 12 字：不超的话「裁到 12 字」这条断言永远为真，等于没验。
+                string longName = "帧率峰值统计口径与采样说明";
+                bool popupOpens = w.OpenNamePopupForAudit("fps");
+                string committed = w.CommitMetricNameForAudit("fps", longName);
+                bool popupClosed = !w.NamePopupOpenForAudit("fps");
+                string bubbleText = w.MetricBubbleTextFor("fps");
+                bool nameClamped = committed.Length > 0 && committed.Length <= 12;
+                bool nameSaved = set.DisplayName("fps") == committed && bubbleText == committed;
+                string restored = w.ResetMetricNameForAudit("fps");
+                bool nameReset = set.RawName("fps").Length == 0 && restored == AppSettings.DefaultMetricName("fps");
+                // 还原断言留下的名字，后面浮窗那几项要用自定义名验证
+                w.CommitMetricNameForAudit("fps", committed);
+
+                // 3) 浮窗：顺序按 ItemOrder、名字按自定义、超长标签被省略号收掉
+                set.ColumnLayout = false;
+                set.ShowFps = set.ShowLowFps = set.ShowFrameTime = set.ShowCpu = set.ShowMemory = true;
+                set.ShowVram = set.ShowGpu = set.ShowCpuTemp = set.ShowGpuTemp = set.ShowClock = true;
+
+                var ov = new OverlayWindow();
+                ov.ApplySettings(set, true);
+                ov.Opacity = 0;                 // 离屏验证：布局照跑，屏幕上不出现
+                ov.Show();
+                ov.UpdateLayout();
+                var labels = ov.GroupLabelsForAudit();
+                bool ovOrder = labels.Length > 0 && labels[0].StartsWith(movedKey + "|", StringComparison.Ordinal);
+
+                string fpsLabel = "";
+                double fpsLabelW = 0, labelCap = 0;
+                foreach (var line in labels)
+                {
+                    var parts = line.Split('|');
+                    if (parts.Length < 3 || parts[0] != "fps") continue;
+                    fpsLabel = parts[1];
+                    double.TryParse(parts[2], out fpsLabelW);
+                }
+                labelCap = ov.GroupLabelCapForAudit;
+                // 浮窗上的标签再被 FitLabel 按「6 字宽」裁一次：
+                // 中文 8 个字在这里就只剩 5 个 + 省略号，所以判据是
+                // 「等于原名的前缀，且被裁时以省略号收尾」，不是逐字相等。
+                bool labelIsPrefix = fpsLabel.Length > 0
+                    && (fpsLabel.EndsWith("…", StringComparison.Ordinal)
+                        ? committed.StartsWith(fpsLabel.Substring(0, fpsLabel.Length - 1), StringComparison.Ordinal)
+                        : fpsLabel == committed);
+                bool ovTrunc = fpsLabelW <= labelCap + 1.5;   // 裁断上限按字号算（6 字高）
+
+                // 4) 改名之后组与组之间不许贴到一起：喂一帧真实读数再量墨迹缝。
+                ov.UpdateMetrics(new MetricsSnapshot
+                {
+                    CpuOk = true, CpuPercent = 23,
+                    MemoryTotal = 32UL << 30, MemoryUsed = 13UL << 30, MemoryPercent = 42,
+                    FpsOk = true, Fps = 144, LowFps = 118, TargetProcess = "game",
+                    FrameTimeOk = true, FrameTimeMs = 6.9,
+                    VramOk = true, VramPercent = 42,
+                    GpuOk = true, GpuPercent = 87,
+                    TempCpuOk = true, TempCpuC = 62,
+                    TempGpuOk = true, TempGpuC = 71,
+                    ClockText = "21:47",
+                });
+                ov.UpdateLayout();
+                double gapMin = double.MaxValue;
+                foreach (var gp in ov.InkGaps()) if (gp < gapMin) gapMin = gp;
+                bool noOverlap = gapMin > 0.5;
+                ov.Close();
+
+                // 5) 实时挤压拖拽：左侧「名称」必须能起手，且落位按列优先。
+                //    这一条走 LiveDragForAudit —— 内部就是真实拖动用的 BeginDrag /
+                //    SetPreviewOrder / Reordered，只是坐标由探针喂进来。
+                var host = w.MetricHostElement;
+                double cellW = host.ActualWidth / 2.0, cellH = host.ActualHeight / 5.0;
+                var preLive = set.OrderedKeys();
+                int srcPos = preLive.IndexOf("clock");
+                int srcPhysical = srcPos < 5 ? srcPos * 2 : (srcPos - 5) * 2 + 1;
+                var from = new System.Windows.Point((srcPhysical % 2 + 0.5) * cellW,
+                                                    (srcPhysical / 2 + 0.5) * cellH);
+                var to = new System.Windows.Point(cellW * 0.5, cellH * 0.5);
+                var seqLive = w.LiveDragForAudit("clock", from, to);
+                bool liveOrder = seqLive.Length == 10 && seqLive[0] == "clock"
+                                 && set.OrderedKeys()[0] == "clock";
+                string handleProbe = w.DragHandleProbeForAudit("fps");
+                bool handleOk = handleProbe == "ok";
+                if (!liveOrder || !handleOk) fails++;
+
+                // 6) 往返拖拽回归：cpu(逻辑3) 扫过 low(逻辑1) 再落回 ft 上面(逻辑2)。
+                //    修复前 Reordered 在 target>from 时多减一次，cpu 会被钉在逻辑1、把 low 挤下去 ——
+                //    正是「想拖到 X 上面，结果 X 上面的 Y 动了」。
+                set.SetOrder(AppSettings.MetricKeys);
+                w.RebuildMetricOrderForAudit();
+                w.UpdateLayout();
+                // 喂「格顶 + 8 DIP」：探针内 grabOffset 归零，_dragGhost 即该点。
+                // 判据按内容顶边算，且带 6 DIP 死区，所以点必须真正深入目标格才该换位。
+                System.Func<int, System.Windows.Point> cellTopLeft = pos =>
+                {
+                    int phys = pos < 5 ? pos * 2 : (pos - 5) * 2 + 1;
+                    return new System.Windows.Point((phys % 2) * cellW,
+                                                    (phys / 2) * cellH + 8.0);
+                };
+                var zeroGrab = new System.Windows.Point(0, 0);
+                var seqBack = w.LiveDragSequenceForAudit("cpu", new[]
+                {
+                    cellTopLeft(3), cellTopLeft(1), cellTopLeft(2)
+                }, zeroGrab);
+                bool roundTrip = seqBack.Length == 10 && seqBack[1] == "low"
+                                 && seqBack[2] == "cpu" && seqBack[3] == "ft";
+
+                // 7) 用户原场景：从上到下 cpu / FT / 内存，把内存拖到 FT 上方。
+                //    抓点在模块下部（模拟抓名称偏下）。落点只认模块中心，不认指针：
+                //    若仍按指针判，指针进 cpu 格会把 cpu 挤到内存位置。
+                set.SetOrder(new[] { "fps", "low", "cpu", "ft", "mem",
+                                     "vram", "gpu", "ct", "gt", "clock" });
+                w.RebuildMetricOrderForAudit();
+                w.UpdateLayout();
+                var lowGrab = new System.Windows.Point(cellW * 0.5, cellH * 0.75);
+                var seqMem = w.LiveDragSequenceForAudit("mem", new[]
+                {
+                    cellTopLeft(4), cellTopLeft(3)
+                }, lowGrab);
+                bool grabNeutral = seqMem.Length == 10 && seqMem[2] == "cpu"
+                                   && seqMem[3] == "mem" && seqMem[4] == "ft";
+
+                // 8) 真实收尾链路：抓在开关文字区起手，抬起必须真的落地。
+                //    v1.2.0 在这里写只读 DP IsPressedProperty → InvalidOperationException，
+                //    异常发生在 SetOrder 之前：顺序不落盘、拖动状态不清，而且被 AppDomain
+                //    处理器吞掉，所以「没崩」不等于「没坏」。这条断言直接调 CommitDrag。
+                set.SetOrder(new[] { "fps", "low", "cpu", "ft", "mem",
+                                     "vram", "gpu", "ct", "gt", "clock" });
+                w.RebuildMetricOrderForAudit();
+                w.UpdateLayout();
+                string commitProbe = w.CommitDragForAudit("mem", cellTopLeft(4), cellTopLeft(3));
+                bool commitOk = commitProbe.StartsWith("ok|", StringComparison.Ordinal)
+                                && commitProbe.EndsWith("|idle|clean|changed=True", StringComparison.Ordinal);
+
+                bool popupLayered = w.NamePopupLayeredForAudit("fps");
+                if (!roundTrip || !popupLayered) fails++;
+
+                // [诊断] mem 从自己的格子一路往上走，打印每次 target 跳变点与当时顺序。
+                // 定案「没碰到 CPU 却动了 CPU」落在哪个 y 边界，不靠猜。
+                // 前面的断言已经把顺序改过了，这里显式回到 cpu/ft/mem 相邻那一版。
+                set.SetOrder(new[] { "fps", "low", "cpu", "ft", "mem",
+                                     "vram", "gpu", "ct", "gt", "clock" });
+                w.RebuildMetricOrderForAudit();
+                w.UpdateLayout();
+                sb.AppendLine("     [drag-trace] mem 上移："
+                    + w.DragTraceForAudit("mem", 4.0, cellH * 4.0, 0.0, 2.0,
+                        new System.Windows.Point(cellW * 0.7, cellH * 0.5)));
+
+                bool newOk = orderMoved && orderSaved && orderMatchesPanel && nameClamped
+                             && nameSaved && popupOpens && popupClosed && nameReset
+                             && ovOrder && labelIsPrefix && ovTrunc && noOverlap
+                             && liveOrder && handleOk && roundTrip && popupLayered && grabNeutral
+                             && commitOk;
+                if (!newOk) fails++;
+                sb.AppendLine(string.Format("   v1.2.0 三项 = 顺序 {0}（首位 {1}）/ 落盘 {2} / 面板一致 {3} / 改名裁到 {4} 字 {5} / 落盘 {6} / 浮窗首位 {7} / 标签「{8}」是原名前缀 {9} / 宽 {10:0.0}≤{11:0.0} {12} / 改名后墨迹缝 {13:0.0} {14} / 实时拖拽 {15} / 名称起手 {16} => {17}",
+                    orderMoved ? "OK" : "FAIL", seqAfter.Length > 0 ? seqAfter[0] : "-",
+                    orderSaved ? "OK" : "FAIL", orderMatchesPanel ? "OK" : "FAIL",
+                    committed.Length, nameClamped ? "OK" : "FAIL", nameSaved ? "OK" : "FAIL",
+                    ovOrder ? "OK" : "FAIL", fpsLabel, labelIsPrefix ? "OK" : "FAIL",
+                    fpsLabelW, labelCap, ovTrunc ? "OK" : "FAIL",
+                    gapMin, noOverlap ? "OK" : "FAIL",
+                    liveOrder ? "OK" : "FAIL", handleProbe, newOk ? "OK" : "FAIL"));
+                sb.AppendLine(string.Format("   拖动回归  = 往返落位 {0}（cpu→ft 上面，low 不动）/ 抓点中性 {1}（mem 抓下部→ft 上面，cpu 不动）/ 弹窗内嵌浮层 {2} / 抬起落地 {3} => {4}",
+                    roundTrip ? "OK" : "FAIL", grabNeutral ? "OK" : "FAIL", popupLayered ? "OK" : "FAIL",
+                    commitProbe, (roundTrip && grabNeutral && popupLayered && commitOk) ? "OK" : "FAIL"));
+                sb.AppendLine(string.Format("     名称气泡  = 点开 {0} / 保存后关闭 {1} / 恢复默认 {2}（{3}）=> {4}",
+                    popupOpens ? "OK" : "FAIL", popupClosed ? "OK" : "FAIL",
+                    nameReset ? "OK" : "FAIL", restored,
+                    (popupOpens && popupClosed && nameReset) ? "OK" : "FAIL"));
+
+                // 还原：探针不写盘，但这份实例后面还要用（兜底自愈那条），不能留改动。
+                set.SetOrder(string.IsNullOrEmpty(orderRawBefore)
+                    ? new string[0]
+                    : orderRawBefore.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+                set.SetDisplayName("fps", fpsNameBefore);
+                set.ColumnLayout = colBefore;
+                set.ShowFps = showBefore[0]; set.ShowLowFps = showBefore[1];
+                set.ShowFrameTime = showBefore[2]; set.ShowCpu = showBefore[3];
+                set.ShowMemory = showBefore[4]; set.ShowVram = showBefore[5];
+                set.ShowGpu = showBefore[6]; set.ShowCpuTemp = showBefore[7];
+                set.ShowGpuTemp = showBefore[8]; set.ShowClock = showBefore[9];
+                w.RebuildMetricOrderForAudit();
+                w.RefreshMetricNamesForAudit();
+            }
 
             w.CloseForShutdown();
 
@@ -2817,6 +3231,20 @@ namespace PerfOverlay
             return n;
         }
 
+        /// <summary>
+        /// 数「真的能滚的」ScrollViewer：TextBox / PasswordBox / RichTextBox 模板里的
+        /// PART_ContentHost 也是 ScrollViewer，但那是控件内部实现，不代表面板装了滚动条。
+        /// </summary>
+        private static int CountScrollHosts(DependencyObject root)
+        {
+            int n = 0;
+            var sv = root as System.Windows.Controls.ScrollViewer;
+            if (sv != null && !(sv.TemplatedParent is System.Windows.Controls.Primitives.TextBoxBase)) n = 1;
+            int c = Media.VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < c; i++) n += CountScrollHosts(Media.VisualTreeHelper.GetChild(root, i));
+            return n;
+        }
+
         private static System.Collections.Generic.List<T> FindVisuals<T>(DependencyObject root) where T : DependencyObject
         {
             var list = new System.Collections.Generic.List<T>();
@@ -3610,6 +4038,9 @@ namespace PerfOverlay
 
         private void ToggleOverlayByHotkey()
         {
+            // 自动模式已撤：Windows 没有公开接口能判断前台是否游戏，
+            // 成熟overlay靠图形 API 注入（RTSS / Discord / Steam），不适合这里。
+            // 热键回到纯粹的「显示 / 隐藏」。
             SetOverlayVisible(_settings == null || !_settings.OverlayVisible);
         }
 

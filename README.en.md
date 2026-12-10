@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.3 MB single file &nbsp;|&nbsp; <b>Version</b> v1.0.2 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.0 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
 
-![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/screenshot.png)
+![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/screenshot.png)
 
 > Left: control panel. Top right: overlay on a dark background. Bottom right: overlay on a light background.
 
@@ -35,17 +35,19 @@
 | GPU usage | off | Whole-GPU utilization, NVIDIA / AMD / Intel |
 | CT | off | CPU temperature, registers first, ACPI fallback |
 | GT | off | GPU temperature, no driver and no admin needed |
-| Time | off | Hour:minute, pinned to the far right |
+| Time | off | Hour:minute, reorderable like any other metric |
 
 Only **FPS** and **1% Low** are on at first launch — the default is one short line. Metrics you leave off never open a counter and hold no handles.
 
-- **Appearance**: theme Light / Dark / System (instant) · font size S / M / L · six text colors · text outline · opacity 30–100% · refresh 0.25–2 s
+- **Appearance**: theme Light / Dark / System (instant) · font size S / M / L · six text colors · text outline · opacity 30–100% · refresh 0.25–2 s · horizontal / vertical layout
 - **Language**: Chinese / English, one click in the footer (instant, no restart); follows the Windows display language on first launch
+- **Items**: drag to reorder (left column top-down, then the right column) · click the name bubble to rename a metric on the overlay, with one-click restore
 - **Interaction**: drag to move (position is remembered) · double-click to open the panel · right-click menu (panel / hide / exit) · tray double-click opens the panel
-- **Behavior**: lock position · click-through · start at login · tray icon · reset to the top-right corner
+- **Behavior**: lock position · click-through · start at login · tray icon · monitor selection · reset to the top-right corner
+- **Color shift**: temperature ≥ 80 °C and memory / VRAM ≥ 90% turn the number red, and it reverts when the reading comes back down
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/console-dark.png" width="620" alt="Control panel, dark theme">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/console-dark.png" width="620" alt="Control panel, dark theme">
 </p>
 
 ## How the numbers are computed
@@ -60,26 +62,49 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 
 ## Known limitations
 
+- **No "auto-hide in games / auto-show on exit"**: Windows exposes no public, reliable way to tell whether the foreground app is a game. Guessing by process name only covers default install paths, guessing by fullscreen cannot separate a game from a video, and windowed games slip through. If it cannot be dependable, the switch is not offered.
 - **Not visible in exclusive fullscreen**: this is a non-injected overlay, nothing hooks the game's frame. Windows does not compose overlay windows over exclusive fullscreen, so use borderless / windowed fullscreen instead.
 - **Frame time is not display latency**: it excludes render queueing, composition, scan-out and panel response. Do not use it as input or end-to-end latency.
 - **Anti-cheat / security software** may block ETW and make FPS unavailable. The panel says "capture blocked" and recovers automatically when you leave the game, or you can press "Recover" to rebuild the session.
 - **`N/A` when the foreground app stops presenting**: paused, minimized or a static desktop — expected, not a capture failure.
 - **Multi-GPU**: the adapter with the largest dedicated memory is used, no per-adapter switching.
-- **Primary monitor only**: the overlay will not move to a secondary display.
+- **Multi-monitor**: you pick which display to follow; if that display is unplugged the overlay falls back to the primary one.
 - **CT needs administrator**: the PawnIO device is only granted to SYSTEM and Administrators. If you decline elevation, CT shows `--` and every other metric keeps working.
 - **ACPI placeholder values**: a constant reading from the board is treated as a dead value and the other path is tried; when only ACPI is readable and it does not move, an exclamation mark appears next to CT — meaning "don't trust this number", not "driver missing".
 
 ## Download and usage
 
-1. Grab `PerfOverlay-1.0.2.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
+1. Grab `PerfOverlay-1.2.0.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
 2. Run it. First launch asks for administrator once (needed for frame capture).
 3. The overlay appears in the top-right corner. Double-click it, or click the tray icon, to open the control panel.
 
 Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are unpacked to `%LOCALAPPDATA%\PerfOverlay\bin\{version}\`. A `tools\PresentMon.exe` next to the exe takes priority. To uninstall, delete those two folders and the exe.
 
-**Compatibility**　PerMonitorV2 DPI aware — corner snapping and font sizes match at 125% / 150% · works on the primary monitor's work area and avoids the taskbar · portable, writes nothing to system folders and installs no service
+**Compatibility**　PerMonitorV2 DPI aware — corner snapping and font sizes match at 125% / 150% · works on the selected monitor's work area and avoids the taskbar · portable, writes nothing to system folders and installs no service
 
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
+
+## Changelog
+
+### v1.2.0 (vs v1.1.0)
+
+**Added**
+
+- Reorderable metrics: arrange all ten freely, left column top-down then the right column; applied and remembered on drop. The clock can be reordered like any other item.
+- Custom metric names: rename via the name bubble, mirrored to the overlay instantly, with one-click restore.
+
+**Improved**
+
+- Overlay labels truncate to the available width with an ellipsis, so a long name no longer squeezes its neighbours.
+- The settings list is now a module grid — switch and name on one row, with a larger hit area.
+
+**Fixed**
+
+- Overlay sat slightly inside the right edge: the right margin was subtracted twice; it now snaps to the work area correctly.
+
+**Notes**
+
+- No "auto-hide in games"; see [Known limitations](#known-limitations).
 
 ## Third-party components
 

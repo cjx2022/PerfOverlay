@@ -197,7 +197,40 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
-        /// 诊断用：某项数值的字色（ARGB）。阈值变色只能靠取色定案 ——
+        /// 诊断用：浮窗上实际的组顺序 + 标签文字 + 标签墨迹宽，格式 "key|标签|宽度"。
+        /// 拖动排序、改名、截断这三件事只能靠它定案 ——
+        /// 截图里 "FPS" 和 "FPS…" 差不了几个像素，肉眼判不了。
+        /// </summary>
+        public string[] GroupLabelsForAudit()
+        {
+            var list = new List<string>();
+            double fs = ScaledFontSize();
+            foreach (var child in RowsHost.Children)
+            {
+                GroupUi g = null;
+                string key = "";
+                foreach (var kv in _groups)
+                {
+                    if (!ReferenceEquals(kv.Value.Root, child)) continue;
+                    g = kv.Value;
+                    key = kv.Key;
+                    break;
+                }
+                if (g == null) continue;
+                string text = g.Label == null ? "" : (g.Label.Text ?? "");
+                double w = TextWidth(text, fs, FontWeights.Normal);
+                list.Add(key + "|" + text + "|" + w.ToString("0.0"));
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>
+        /// 诊断用：标签允许的最大墨迹宽（字符串会被 FitLabel 裁到这个宽度内）。
+        /// 判「超长名字会不会把整行撑爆」必须拿这个上限比，不能自己拍一个 DIP 数。
+        /// </summary>
+        public double GroupLabelCapForAudit { get { return ScaledFontSize() * 6.0; } }
+
+        /// <summary>诊断用：某项数值的字色（ARGB）。阈值变色只能靠取色定案 ——
         /// #FF6B6B 与纯白在深色壁纸的截图里都可能被看成「偏亮」，肉眼分辨不了。
         /// </summary>
         public string ValueFillOf(string key)
@@ -413,32 +446,54 @@ namespace PerfOverlay.Views
             // "144" 在按 100% 定的格子里右端空出一大截、把组间空隙撑得忽大忽小。
             // 时间不在这张表里：它固定排在最右、不带标签，见下面的 AddClockGroup。
 
+            // 顺序由用户拖动决定（ItemOrder），缺省即内置顺序；隐藏的项不参与。
+            // 每项 = { key, 显示名, 数值宽度模板 }。时间块没有标签，占位 { "clock", "", "" }，
+            // 但仍然占一个顺序位 —— 用户把它拖到中间，浮窗上就出现在中间。
             var items = new List<string[]>();
-            if (_settings.ShowFps) items.Add(new[] { "fps", "FPS", "888" });
-            // 标签文案：low(1%) 比裸 LOW 更说清口径
-            if (_settings.ShowLowFps) items.Add(new[] { "low", "low(1%)", "888" });
-            // FT = 帧时（毫秒）。0.9.8 起取代 LAT（出屏延迟）：帧时与 FPS 同源，
-            // 全屏独占下也有值。格子按 "88.8" 定宽，避免 6.9 → 16.7 时左右跳。
-            if (_settings.ShowFrameTime) items.Add(new[] { "ft", "FT", "88.8" });
-            if (_settings.ShowCpu) items.Add(new[] { "cpu", "CPU", "100%" });
-            if (_settings.ShowMemory) items.Add(new[] { "mem", "MEM", "100%" });
-            if (_settings.ShowVram) items.Add(new[] { "vram", "VRAM", "100%" });
-            if (_settings.ShowGpu) items.Add(new[] { "gpu", "GPU", "100%" });
-            // CT = CPU 温度，GT = GPU 温度：两个字足够表意，又不占宽度
-            if (_settings.ShowCpuTemp) items.Add(new[] { "ct", "CT", "100°" });
-            if (_settings.ShowGpuTemp) items.Add(new[] { "gt", "GT", "100°" });
+            List<string> order = _settings.OrderedKeys();
+            for (int k = 0; k < order.Count; k++)
+            {
+                string key = order[k];
+                if (key == "clock")
+                {
+                    if (_settings.ShowClock) items.Add(new[] { "clock", "", "" });
+                    continue;
+                }
 
-            bool clockShown = _settings.ShowClock;
+                string ph;
+                bool on;
+                switch (key)
+                {
+                    case "fps":  on = _settings.ShowFps;      ph = "888";  break;
+                    case "low":  on = _settings.ShowLowFps;   ph = "888";  break;
+                    case "ft":   on = _settings.ShowFrameTime; ph = "88.8"; break;
+                    case "cpu":  on = _settings.ShowCpu;      ph = "100%"; break;
+                    case "mem":  on = _settings.ShowMemory;   ph = "100%"; break;
+                    case "vram": on = _settings.ShowVram;     ph = "100%"; break;
+                    case "gpu":  on = _settings.ShowGpu;      ph = "100%"; break;
+                    case "ct":   on = _settings.ShowCpuTemp;  ph = "100°"; break;
+                    case "gt":   on = _settings.ShowGpuTemp;  ph = "100°"; break;
+                    default:     on = false; ph = ""; break;
+                }
+                if (!on) continue;
+
+                // 重命名后标签变长是用户的自由，但不能长到把整行撑爆：
+                // 超过 6 字宽就截断加省略号，宽度上限按字号算，不写死 DIP。
+                string label = FitLabel(_settings.DisplayName(key), fs, FontWeights.Normal, fs * 6.0);
+                items.Add(new[] { key, label, ph });
+            }
 
             // 占位符宽度必须算进格子：N/A 比 "888" 还宽，格子只按数字定宽时它会顶出去，
             // 直接压到下一组的标签上（「显示 N/A 时 fps 和 low 挤在一起」就是这么来的）。
             double placeholderW = Math.Ceiling(TextWidth("N/A", fs, FontWeights.SemiBold));
 
-            // 先算出每项自己的标签宽 / 数值宽
+            // 先算出每项自己的标签宽 / 数值宽。时间块按 "88:88" 算。
             double[] labelWs = new double[items.Count];
             double[] cellWs = new double[items.Count];
+            double clockW0 = Math.Ceiling(TextWidth("88:88", fs, FontWeights.SemiBold)) + strokeW;
             for (int i = 0; i < items.Count; i++)
             {
+                if (items[i][0] == "clock") { labelWs[i] = 0; cellWs[i] = clockW0; continue; }
                 labelWs[i] = Math.Ceiling(TextWidth(items[i][1], fs, FontWeights.Normal)) + strokeW;
                 cellWs[i] = Math.Max(
                     Math.Ceiling(TextWidth(items[i][2], fs, FontWeights.SemiBold)),
@@ -448,40 +503,60 @@ namespace PerfOverlay.Views
             // 竖排时把格子统一到最宽的那一档：各用各的宽度竖着堆，标签（"FPS" 与 "low(1%)"
             // 差一大截）左边缘不齐，数值的右边缘也跟着歪，整块看着像锯齿。
             // 横排看不出来，竖排一眼就乱。统一后数值列能连成一条直线。
+            double colLabelW = 0;
             if (column && items.Count > 0)
             {
                 double lw = 0, cw = 0;
                 for (int i = 0; i < items.Count; i++)
                 {
+                    if (items[i][0] == "clock") continue;
                     if (labelWs[i] > lw) lw = labelWs[i];
                     if (cellWs[i] > cw) cw = cellWs[i];
                 }
-                for (int i = 0; i < items.Count; i++) { labelWs[i] = lw; cellWs[i] = cw; }
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (items[i][0] == "clock") { labelWs[i] = lw; cellWs[i] = Math.Max(cellWs[i], cw); }
+                    else { labelWs[i] = lw; cellWs[i] = cw; }
+                }
+                colLabelW = lw;
             }
 
             for (int i = 0; i < items.Count; i++)
             {
-                // 后面还跟着时间块时，最后一项也要留间距，否则时间块会贴到数值上
-                bool isLast = i == items.Count - 1 && !clockShown;
+                bool isLast = i == items.Count - 1;
+                double gapAfter = isLast ? 0 : (column ? rowGap : groupGap);
+
+                if (items[i][0] == "clock")
+                {
+                    // 时间没有标签，但竖排下要让数值列对齐，前面得垫出标签列那份宽度
+                    double labelCol = column ? colLabelW + labelGap : 0;
+                    AddClockGroup(fs, cellWs[i], isLast ? 0 : (column ? rowGap : groupGap), gapAfter,
+                                  strokeW, valueBrush, outlineBrush, labelBrush,
+                                  column, rowGap, labelCol);
+                    continue;
+                }
+
                 AddGroup(items[i][0], items[i][1], fs, labelWs[i], cellWs[i],
-                         labelGap, isLast ? 0 : (column ? rowGap : groupGap), strokeW,
+                         labelGap, gapAfter, strokeW,
                          labelBrush, valueBrush, outlineBrush, column);
             }
 
             // 重建会把文字刷回占位符；手上有最近一次读数就直接回填，避免换屏瞬间闪 N/A。
             if (_lastSnap != null) UpdateMetrics(_lastSnap);
+        }
 
-            if (clockShown)
-            {
-                double clockW = Math.Ceiling(TextWidth("88:88", fs, FontWeights.SemiBold)) + strokeW;
-                if (column && cellWs.Length > 0 && cellWs[0] > clockW) clockW = cellWs[0];
-
-                // 时间没有标签，但竖排下要让数值列对齐，前面得垫出标签列那份宽度
-                double labelCol = column && items.Count > 0 ? labelWs[0] + labelGap : 0;
-
-                AddClockGroup(fs, clockW, groupGap, strokeW, valueBrush, outlineBrush, labelBrush,
-                              column, rowGap, labelCol);
-            }
+        /// <summary>
+        /// 把标签裁到指定宽度内，超出部分用省略号收尾。
+        /// 逐字回退而不是按字符数估 —— 中英混排、全角半角宽度差一倍，估算必然偏。
+        /// </summary>
+        private static string FitLabel(string text, double fs, FontWeight weight, double maxW)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            if (TextWidth(text, fs, weight) <= maxW) return text;
+            string t = text;
+            while (t.Length > 1 && TextWidth(t + "…", fs, weight) > maxW)
+                t = t.Substring(0, t.Length - 1);
+            return t + "…";
         }
 
         /// <summary>
@@ -489,7 +564,8 @@ namespace PerfOverlay.Views
         /// 竖条用直角 Border 而不是画一个 "|" 字符 —— 字符会被描边一起加粗，
         /// 宽窄还受字体影响；1.5 DIP 的矩形在三档字号下都是同一根细线。
         /// </summary>
-        private void AddClockGroup(double fs, double cellW, double gapBefore, double strokeW,
+        private void AddClockGroup(double fs, double cellW, double gapBefore, double gapAfter,
+                                   double strokeW,
                                    Brush valueBrush, Brush outlineBrush, Brush barBrush,
                                    bool column, double rowGap, double labelCol)
         {
@@ -497,7 +573,13 @@ namespace PerfOverlay.Views
             // 时间值前面垫一段「标签列等宽」的空位，让它跟上面的数值列对齐成一条线。
             if (column)
             {
-                var stack = new StackPanel { Orientation = Orientation.Vertical };
+                // gapAfter 是「时钟后面还有别的组」时留的行距。时钟被拖到中间时，
+                // 这段间距必须补，否则下一行会直接贴上来。
+                var stack = new StackPanel
+                {
+                    Orientation = Orientation.Vertical,
+                    Margin = new Thickness(0, 0, 0, gapAfter)
+                };
 
                 stack.Children.Add(new Border
                 {
@@ -539,7 +621,8 @@ namespace PerfOverlay.Views
             var root = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, gapAfter, 0)
             };
 
             // 竖条要有框线但要细：条芯 1 DIP，边框取文字描边的一半

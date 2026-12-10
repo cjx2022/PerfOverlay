@@ -35,7 +35,15 @@ _backup/
 capture-real.bat
 capture-live2.bat
 
-# MSIX 打包：中间目录与包产物不入库；清单/图标生成脚本/说明文档入库
+# MSIX 打包：中间目录与包产物不入库；清单/图标生成脚本入库
 _msix/stage/
 _msix/verify*/
 _msix/out/
+# 商店上架流程说明含本机工具链路径，属内部运营文档，不入库
+_msix/STORE-README.md
+
+# 本地开发计划与踩坑记录：只在工作区保留，不对外发布
+PLAN.md
+
+# 本机探针脚本与诊断日志（真实鼠标拖动、几何标定等），不入库
+_probe/

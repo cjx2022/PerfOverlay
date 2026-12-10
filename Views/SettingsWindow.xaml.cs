@@ -30,6 +30,52 @@ namespace PerfOverlay.Views
         /// </summary>
         private bool _layoutColumn;
 
+        // ---- v1.2.0：显示项模块（整块拖动 + 名称气泡）----
+        // 模块只建一次，之后靠调整 MetricHost.Children 的顺序来重排。
+        // UniformGrid 是行优先排布，但用户要的列优先顺序（左列 0..4，右列 5..9），
+        // 所以 Children 里按「左0 右5 左1 右6 …」交错添加，视觉列才是正确顺序。
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.Grid> _modules =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.Grid>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.Border> _bubbles =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.Border>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.TextBlock> _bubbleLabels =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.TextBlock>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.TextBox> _nameEdits =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.TextBox>();
+        // 每个 key 的改名窗边框。不再用独立 Popup 窗口 —— 那个是独立 Win32 窗口，
+        // 圆角外会露黑底（四角黑块）。改为打开时把边框挂进窗口内嵌浮层 NamePopupShell。
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.Border> _namePopups =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.Border>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement> _nameAnchors =
+            new System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.Button> _nameSaveButtons =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.Button>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.Button> _nameResetButtons =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.Button>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.Button> _nameCancelButtons =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.Button>();
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.TextBlock> _nameTitles =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.TextBlock>();
+        // 模块里的「监控项本体」。FT / CT 那两格外面套着 StackPanel（ⓘ / 感叹号），
+        // 断言要找的是里面那枚 CheckBox，所以按 key 存一份原始单元。
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement> _units =
+            new System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement>();
+        private bool _modulesReady;
+        private System.Windows.Point _dragOrigin;      // 按下时的鼠标位置（MetricHost 坐标）
+        private string _dragKey;
+        private bool _dragArmed;
+        private string _clickKey;                     // 按住气泡但没拖动 → 抬手时弹改名小窗
+        private System.Windows.DependencyObject _dragSource;
+        private System.Windows.Controls.CheckBox _dragCheckbox;
+        private bool _dragging;
+        private System.Windows.Point _grabOffset;     // 鼠标在模块内的相对位置
+        private System.Windows.Point _dragGhost;      // 被拖模块当前想要落到的左上点
+        private System.Windows.Point _dragLayoutTopLeft;
+        private System.Windows.Media.TranslateTransform _dragTransform;
+        private System.Collections.Generic.List<string> _previewOrder;
+        private int _dragTarget = -1;
+        private bool _committing;
+
         // 状态点三色。缓存成静态画刷：每秒 new 一个 SolidColorBrush 是白扔 GC。
         private static readonly Brush StatusOk = Frozen(Color.FromRgb(0x2C, 0xBF, 0x6E));
         private static readonly Brush StatusWarn = Frozen(Color.FromRgb(0xF5, 0xA6, 0x23));
@@ -80,7 +126,1043 @@ namespace PerfOverlay.Views
                 if (IsVisible) _statusTimer.Start();
                 else _statusTimer.Stop();
             };
+
+            // 改名窗是内嵌浮层，点气泡外/浮层外都要关。浮层自身的空白由 OnNamePopupLayerDown 处理；
+            // 这里管窗口其余区域。点气泡本身不关（要走 MouseUp 的打开逻辑），点窗内不关。
+            PreviewMouseDown += (s, e) =>
+            {
+                if (NamePopupLayer.Visibility != Visibility.Visible) return;
+                var src = e.OriginalSource as System.Windows.DependencyObject;
+                if (src != null)
+                {
+                    foreach (var kv in _bubbles) if (IsInside(src, kv.Value)) return;
+                    if (IsInside(src, NamePopupShell)) return;
+                }
+                CloseNamePopup(_activeNameKey);
+            };
+
+            // 拖动用窗口级鼠标事件统一收口：抓到模块后鼠标可能移出模块甚至移出面板，
+            // 挂在单个 Grid 上会丢 MouseMove，表现为「拖到一半卡住」。
+            PreviewMouseMove += OnMetricDragMove;
+            PreviewMouseLeftButtonUp += OnMetricDragUp;
+
+            // 显示项模块只搭一次骨架；顺序与名称每次 Bind 时再刷。
+            InitMetricModules();
+            RefreshMetricLang();
+            RebuildMetricOrder();
         }
+
+        // ==================================================================
+        // 显示项模块：整块可拖 / 名称气泡点开小窗改
+        //
+        // 为什么不重建 CheckBox：它们带着 OnAnyOptionChanged、ToolTip、语言资源，
+        // 在 XAML 里写一份就够了。这里只做「搬运 + 包装」。
+        // 上一版的三横线手柄又丑又拖不动，这次直接去掉 —— 按住名称气泡就能拖，
+        // 同一位置轻点（位移 < 5 DIP）则弹改名小窗，靠位移阈值区分点击与拖动。
+        // ==================================================================
+
+        private static bool IsInside(System.Windows.DependencyObject node, System.Windows.DependencyObject ancestor)
+        {
+            while (node != null)
+            {
+                if (ReferenceEquals(node, ancestor)) return true;
+                node = VisualTreeHelper.GetParent(node);
+            }
+            return false;
+        }
+
+        private static bool IsCheckBox(System.Windows.DependencyObject node)
+        {
+            while (node != null)
+            {
+                if (node is System.Windows.Controls.CheckBox) return true;
+                node = VisualTreeHelper.GetParent(node);
+            }
+            return false;
+        }
+
+        private void InitMetricModules()
+        {
+            if (_modulesReady) return;
+            _modulesReady = true;
+
+            // key → 单元。带 ⓘ 的 FT、带感叹号的 CT 是 StackPanel，整块搬走。
+            var units = new System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement>();
+            units["fps"] = ChkFps;
+            units["low"] = ChkLow;
+            units["ft"] = ChkFrameTime.Parent as System.Windows.FrameworkElement;
+            units["cpu"] = ChkCpu;
+            units["mem"] = ChkMem;
+            units["vram"] = ChkVram;
+            units["gpu"] = ChkGpu;
+            units["ct"] = ChkCpuTemp.Parent as System.Windows.FrameworkElement;
+            units["gt"] = ChkGpuTemp;
+            units["clock"] = ChkClock;
+
+            // 一个元素只能有一个父级：先从池子里摘下来。
+            foreach (var kv in units)
+            {
+                var p = kv.Value == null ? null : kv.Value.Parent as System.Windows.Controls.Panel;
+                if (p != null) p.Children.Remove(kv.Value);
+            }
+            MetricPool.Children.Clear();
+
+            foreach (var kv in units)
+            {
+                string key = kv.Key;
+                var unit = kv.Value;
+                if (unit == null) continue;
+
+                unit.Margin = new Thickness(0);
+                unit.VerticalAlignment = VerticalAlignment.Center;
+
+                // 两列：开关 + 气泡。手柄那一列已经删掉，省出来的宽度给开关。
+                var grid = new System.Windows.Controls.Grid { Margin = new Thickness(0, 0, 7, 10), Tag = key };
+                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(54) });
+
+                System.Windows.Controls.Grid.SetColumn(unit, 0);
+                grid.Children.Add(unit);
+
+                // 名称气泡：圆角 + 淡底 + 居中文字，不再是那条下划线。
+                // 文字超长在气泡内省略，绝不撑宽模块 —— 组内/组外间距都是定值。
+                var label = new System.Windows.Controls.TextBlock
+                {
+                    FontSize = 10,
+                    Foreground = Res("TextSecondary"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Text = key == "clock" ? L10n.T("L.Clock") : _s.DisplayName(key)
+                };
+                var bubble = new System.Windows.Controls.Border
+                {
+                    Height = 20,
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Padding = new Thickness(3, 0, 3, 0),
+                    Background = Res("SegBg"),
+                    BorderBrush = Res("SegBorder"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(9),
+                    Cursor = Cursors.Hand,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = L10n.T(key == "clock" ? "L.MetricDragTip" : "L.MetricNameTip"),
+                    Child = label
+                };
+                System.Windows.Controls.Grid.SetColumn(bubble, 1);
+                grid.Children.Add(bubble);
+
+                _modules[key] = grid;
+                _bubbles[key] = bubble;
+                _bubbleLabels[key] = label;
+                _units[key] = unit;
+
+                if (key != "clock") BuildNamePopup(key, bubble);
+
+                // 整块都能拖：左侧 CheckBox 的文字区、中间的空隙、右侧气泡都算把手。
+                // 只有那枚 40×22 的开关轨道不能拖 —— 它是用来点开关的，按下去要照常切换。
+                grid.PreviewMouseLeftButtonDown += (s, e) =>
+                {
+                    if (_dragging) return;
+                    var src = e.OriginalSource as System.Windows.DependencyObject;
+                    if (IsOnSwitchTrack(src)) return;
+                    _dragKey = key;
+                    _dragSource = src;
+                    _dragCheckbox = FindAncestor<System.Windows.Controls.CheckBox>(src);
+                    _dragOrigin = e.GetPosition(MetricHost);
+                    _clickKey = IsInside(src, bubble) ? key : null;
+                    _dragArmed = true;
+                };
+            }
+
+            // 不再用 DoDragDrop：那套是「拖影 + 松手才重排」，中间没有挤压反馈，
+            // 而且必须等系统拖拽手势启动，手感很僵。现在走实时重排，见 OnMetricDragMove。
+        }
+
+        // ------------------------------------------------------------------
+        // 实时挤压式拖动
+        //
+        // 旧做法：5 DIP 阈值 → DoDragDrop → 松手才重排。既只有气泡能起手，
+        // 中间又没有任何反馈，手感很僵。现在：按下即记起点，超过 3 DIP 进入拖动，
+        // 被拖模块跟着鼠标走，其余模块被「挤开」并滑到新位置，松手落位。
+        // ------------------------------------------------------------------
+
+        private static T FindAncestor<T>(System.Windows.DependencyObject node) where T : System.Windows.DependencyObject
+        {
+            while (node != null)
+            {
+                var t = node as T;
+                if (t != null) return t;
+                node = VisualTreeHelper.GetParent(node);
+            }
+            return null;
+        }
+
+        /// <summary>开关轨道（40×22 那块）与滑块要能正常点击，不能当把手。</summary>
+        private static bool IsOnSwitchTrack(System.Windows.DependencyObject node)
+        {
+            var cb = FindAncestor<System.Windows.Controls.CheckBox>(node);
+            if (cb == null || cb.Template == null) return false;
+            var track = cb.Template.FindName("Track", cb) as System.Windows.FrameworkElement;
+            var knob = cb.Template.FindName("Knob", cb) as System.Windows.FrameworkElement;
+            return (track != null && IsInside(node, track)) || (knob != null && IsInside(node, knob));
+        }
+
+        // ------------------------------------------------------------------
+        // 真实拖动留痕（--drag-live 专用；正常运行 DragTracePath 为 null，零开销）
+        //
+        // 前三轮都是在离屏探针里「喂坐标」，探针里一切自洽，真实窗口里却错位 ——
+        // 说明分歧发生在探针与真实输入之间（GetPosition 的坐标空间、DPI、格子尺寸、
+        // 动画中途的实际布局）。所以这里只记录、不判定，让真实鼠标跑一遍再定案。
+        // ------------------------------------------------------------------
+        public static string DragTracePath;
+
+        private static void DragLog(string line)
+        {
+            if (DragTracePath == null) return;
+            try { System.IO.File.AppendAllText(DragTracePath, line + Environment.NewLine); }
+            catch (Exception) { }
+        }
+
+        public static void DragTraceStatic(string line) { DragLog(line); }
+
+        /// <summary>把 MetricHost / 每个模块的 DIP 矩形与屏幕坐标写进日志，供外部真鼠标定位。</summary>
+        public void DragLogGeometry(string stage)
+        {
+            if (DragTracePath == null) return;
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+            var hs = MetricHost.PointToScreen(new System.Windows.Point(0, 0));
+            DragLog(string.Format(
+                "[{0}] host dip={1:0.0}x{2:0.0} screenTL=({3:0},{4:0}) dpi={5:0.00}x{6:0.00} n={7} cell={8:0.0}x{9:0.0}",
+                stage, MetricHost.ActualWidth, MetricHost.ActualHeight, hs.X, hs.Y,
+                dpi.DpiScaleX, dpi.DpiScaleY, MetricHost.Children.Count,
+                MetricHost.ActualWidth / 2.0, MetricHost.ActualHeight / 5.0));
+            foreach (var kv in _modules)
+            {
+                var fe = kv.Value;
+                var tl = fe.TranslatePoint(new System.Windows.Point(0, 0), MetricHost);
+                var sc = fe.PointToScreen(new System.Windows.Point(0, 0));
+                DragLog(string.Format("  mod {0,-5} dip=({1:0.0},{2:0.0}) {3:0.0}x{4:0.0} screen=({5:0},{6:0})",
+                    kv.Key, tl.X, tl.Y, fe.ActualWidth, fe.ActualHeight, sc.X, sc.Y));
+            }
+        }
+
+        private void OnMetricDragMove(object sender, MouseEventArgs e)
+        {
+            if (!_dragArmed || _dragKey == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                // 抬起事件可能被更里层的控件吃掉（开关、气泡、改名浮层都会各管一段），
+                // 一旦漏收，拖动就会停在「已排好序但没落地」的半截状态。这里兜底：
+                // 还在拖就按预览顺序落地，别让整段拖动白做。
+                if (_dragging) CommitDrag("move");
+                else CancelDrag();
+                return;
+            }
+
+            var p = e.GetPosition(MetricHost);
+            if (DragTracePath != null)
+            {
+                var inWin = e.GetPosition(this);
+                DragLog(string.Format("[move] key={0} ptr=({1:0.0},{2:0.0}) win=({3:0.0},{4:0.0}) dragging={5} target={6}",
+                    _dragKey, p.X, p.Y, inWin.X, inWin.Y, _dragging, _dragTarget));
+            }
+            if (!_dragging)
+            {
+                // 3 DIP 就够：鼠标按下时的轻微抖动不该触发拖动，但也不该让用户觉得「拽不动」。
+                if (Math.Abs(p.X - _dragOrigin.X) < 3 && Math.Abs(p.Y - _dragOrigin.Y) < 3) return;
+                BeginDrag(p);
+            }
+
+            _dragGhost = new System.Windows.Point(p.X - _grabOffset.X, p.Y - _grabOffset.Y);
+            MoveGhost();
+
+            // 落点按**指针所在的格子**算，与用户看到的画面同一锚点。
+            // 前两版分别用指针+错误修正、格心推导，都会出现「没碰到就动 / 错位」。
+            int target = MetricDropIndexByPointer(p);
+            if (target == _dragTarget) return;
+            _dragTarget = target;
+            _previewOrder = Reordered(_previewOrder, _dragKey, target);
+            SetPreviewOrder(_previewOrder);
+            if (DragTracePath != null)
+            {
+                DragLog(string.Format("[swap] ptr=({0:0.0},{1:0.0}) -> target={2} order=[{3}]",
+                    p.X, p.Y, target, string.Join(",", _previewOrder)));
+            }
+        }
+
+        private void BeginDrag(System.Windows.Point p, bool capture = true)
+        {
+            var src = _modules[_dragKey];
+            _dragging = true;
+            _clickKey = null;
+            // 起手顺序取**面板当前显示的顺序**，不取配置里的 ItemOrder。
+            // 两者一旦不同步（任何一次没落地成功的拖动都会造成这种局面），
+            // 用配置重建就会在第一次换位时把整块面板弹回配置的顺序 —— 用户看到的是
+            // 「我一拖，别的项全跳回原位」。面板是用户眼前的真相，以它为准。
+            _previewOrder = new System.Collections.Generic.List<string>(MetricOrderForAudit);
+            if (_previewOrder.Count == 0) _previewOrder = _s.OrderedKeys();
+            _dragTarget = _previewOrder.IndexOf(_dragKey);
+
+            _dragLayoutTopLeft = src.TranslatePoint(new System.Windows.Point(0, 0), MetricHost);
+            _grabOffset = new System.Windows.Point(_dragOrigin.X - _dragLayoutTopLeft.X,
+                                                   _dragOrigin.Y - _dragLayoutTopLeft.Y);
+            _dragGhost = new System.Windows.Point(p.X - _grabOffset.X, p.Y - _grabOffset.Y);
+
+            if (DragTracePath != null)
+            {
+                DragLog(string.Format(
+                    "[begin] key={0} origin=({1:0.0},{2:0.0}) layoutTL=({3:0.0},{4:0.0}) grab=({5:0.0},{6:0.0}) idx={7} order=[{8}]",
+                    _dragKey, _dragOrigin.X, _dragOrigin.Y, _dragLayoutTopLeft.X, _dragLayoutTopLeft.Y,
+                    _grabOffset.X, _grabOffset.Y, _dragTarget, string.Join(",", _previewOrder)));
+                DragLogGeometry("begin");
+            }
+
+            _dragTransform = new System.Windows.Media.TranslateTransform();
+            src.RenderTransform = _dragTransform;
+            System.Windows.Controls.Panel.SetZIndex(src, 50);
+            src.Opacity = 0.92;
+            // 捕获在宿主上而不是被拖模块上：重排会 Clear/Add 子元素，
+            // 捕获落在子项上会随移除一起丢掉，拖到一半就收不到 MouseMove。
+            if (capture) Mouse.Capture(MetricHost, CaptureMode.Element);
+        }
+
+        private void MoveGhost()
+        {
+            if (_dragTransform == null || _dragKey == null) return;
+            System.Windows.Controls.Grid src;
+            if (!_modules.TryGetValue(_dragKey, out src)) return;
+            _dragTransform.X = _dragGhost.X - _dragLayoutTopLeft.X;
+            _dragTransform.Y = _dragGhost.Y - _dragLayoutTopLeft.Y;
+        }
+
+        /// <summary>
+        /// 把预览顺序落地并清干净拖动状态。
+        ///
+        /// 顺序：**先落地，再复位视觉**。落地是这次拖动的全部意义，后面几步纯属收尾，
+        /// 任何一步抛异常都不该把顺序吞掉 —— v1.2.0 就是死在收尾那句
+        /// <c>IsPressedProperty</c> 上（只读 DP，外部 SetValue 必抛），结果异常发生在
+        /// <c>SetOrder</c> 之前：不落盘、不重建、拖动状态不清，用户看到的就是
+        /// 「抓一下松开，别的项乱动，顺序还不生效」，而面板里那句判定怎么改都没用。
+        /// </summary>
+        private void CommitDrag(string why)
+        {
+            // 重入保护：下面释放捕获会重入输入处理，排队的 MouseMove 会立刻回进
+            // OnMetricDragMove，看到按键已松又调一次 CommitDrag —— 同一次拖动会落地两遍、
+            // 重建两遍面板（视觉上闪一下）。
+            if (_committing || !_dragging || _dragKey == null) return;
+            _committing = true;
+            try
+            {
+                var order = _previewOrder;
+                string key = _dragKey;
+                var box = _dragCheckbox;
+
+                // 先落地：这是这次拖动的全部意义。
+                _s.SetOrder(order);
+                DragLog(string.Format("[commit:{0}] order=[{1}]", why, string.Join(",", _s.OrderedKeys())));
+
+                // IsPressed 是注册时带 DependencyPropertyKey 的只读属性，外部 SetValue 必抛
+                // InvalidOperationException（v1.2.0 就是死在这行，而且异常发生在 SetOrder 之前）。
+                // 合法复位：让它自己走一遍「捕获丢失」—— ButtonBase.OnLostMouseCapture 会把它置回 false。
+                try
+                {
+                    if (box != null && box.IsPressed)
+                    {
+                        box.CaptureMouse();
+                        box.ReleaseMouseCapture();
+                    }
+                }
+                catch (Exception) { }
+
+                try
+                {
+                    System.Windows.Controls.Grid src;
+                    if (_modules.TryGetValue(key, out src))
+                    {
+                        src.RenderTransform = null;
+                        src.Opacity = 1.0;
+                        System.Windows.Controls.Panel.SetZIndex(src, 0);
+                    }
+                }
+                catch (Exception) { }
+
+                // 捕获的释放交给 CancelDrag：这里再放一次会让输入处理重入。
+                CancelDrag();
+                RebuildMetricOrder();
+                Emit();
+            }
+            finally { _committing = false; }
+        }
+
+        private void OnMetricDragUp(object sender, MouseButtonEventArgs e)
+        {
+            if (DragTracePath != null)
+                DragLog(string.Format("[up] dragging={0} armed={1} key={2} box={3} pressed={4}",
+                    _dragging, _dragArmed, _dragKey, _dragCheckbox == null ? "-" : "y",
+                    _dragCheckbox == null ? "-" : _dragCheckbox.IsPressed.ToString()));
+            if (!_dragging)
+            {
+                if (_dragArmed)
+                {
+                    string click = _clickKey;
+                    CancelDrag();
+                    if (click != null) OpenNamePopup(click);
+                }
+                return;
+            }
+
+            // 从 CheckBox 文字区起手拖完，必须吃掉这次 MouseUp，否则开关被顺手切换。
+            e.Handled = true;
+            CommitDrag("up");
+        }
+
+        private void CancelDrag()
+        {
+            if (_dragging && _dragKey != null)
+            {
+                System.Windows.Controls.Grid src;
+                if (_modules.TryGetValue(_dragKey, out src))
+                {
+                    src.RenderTransform = null;
+                    src.Opacity = 1.0;
+                    System.Windows.Controls.Panel.SetZIndex(src, 0);
+                }
+                if (Mouse.Captured == MetricHost) Mouse.Capture(null);
+            }
+            _dragging = false;
+            _dragArmed = false;
+            _dragKey = null;
+            _dragSource = null;
+            _dragCheckbox = null;
+            _clickKey = null;
+            _previewOrder = null;
+            _dragTarget = -1;
+            _dragTransform = null;
+        }
+
+        /// <summary>拖放与自检共用同一份重排规则，避免「验的是另一份代码」。</summary>
+        private static System.Collections.Generic.List<string> Reordered(
+            System.Collections.Generic.IList<string> source, string key, int target)
+        {
+            var order = new System.Collections.Generic.List<string>(source);
+            int from = order.IndexOf(key);
+            if (from < 0) return order;
+            // target 是「被拖项要占据的格子下标」，不是「在原数组里的插入点」。
+            // RemoveAt 已经把 from 之后的元素整体前移一位，Insert(target) 正好让它落到目标格。
+            // 以前这里多减一次 target：往上拖没问题（target < from），但鼠标扫过更上方再回到
+            // 目标格时（target > from），减完会插到前一格，导致「上面的上面」跟着错位、回不去。
+            order.RemoveAt(from);
+            if (target < 0) target = 0;
+            if (target > order.Count) target = order.Count;
+            order.Insert(target, key);
+            return order;
+        }
+
+        /// <summary>按预览顺序重挂模块；被挤开的模块从当前视觉位置平滑滑到新格。</summary>
+        private void SetPreviewOrder(System.Collections.Generic.List<string> order)
+        {
+            var visual = new System.Collections.Generic.Dictionary<string, System.Windows.Point>();
+            foreach (var kv in _modules)
+                visual[kv.Key] = kv.Value.TranslatePoint(new System.Windows.Point(0, 0), MetricHost);
+
+            foreach (var kv in _modules)
+                kv.Value.RenderTransform = null;
+
+            MetricHost.Children.Clear();
+            int half = (order.Count + 1) / 2;
+            for (int r = 0; r < half; r++)
+            {
+                AddMetricChild(order[r]);
+                int right = r + half;
+                if (right < order.Count) AddMetricChild(order[right]);
+            }
+            MetricHost.UpdateLayout();
+
+            foreach (var kv in _modules)
+            {
+                var now = kv.Value.TranslatePoint(new System.Windows.Point(0, 0), MetricHost);
+                double dx = visual[kv.Key].X - now.X;
+                double dy = visual[kv.Key].Y - now.Y;
+                if (kv.Key == _dragKey)
+                {
+                    // 被拖项换了格子，补掉「格子跳变」，让它继续跟在鼠标下。
+                    _dragLayoutTopLeft = now;
+                    kv.Value.RenderTransform = _dragTransform;
+                    MoveGhost();
+                    continue;
+                }
+                if (Math.Abs(dx) < 0.5 && Math.Abs(dy) < 0.5) continue;
+                var t = new System.Windows.Media.TranslateTransform(dx, dy);
+                kv.Value.RenderTransform = t;
+                Slide(t, System.Windows.Media.TranslateTransform.XProperty, 0);
+                Slide(t, System.Windows.Media.TranslateTransform.YProperty, 0);
+            }
+
+            if (DragTracePath != null)
+            {
+                var sb = new System.Text.StringBuilder("[layout]");
+                for (int i = 0; i < MetricHost.Children.Count; i++)
+                {
+                    var fe = MetricHost.Children[i] as System.Windows.FrameworkElement;
+                    if (fe == null) continue;
+                    var tt = fe.RenderTransform as System.Windows.Media.TranslateTransform;
+                    double ox = tt == null ? 0 : tt.Value.OffsetX;
+                    double oy = tt == null ? 0 : tt.Value.OffsetY;
+                    sb.AppendFormat(" {0}@p{1}({2:0.0},{3:0.0})", fe.Tag, i, ox, oy);
+                }
+                DragLog(sb.ToString());
+            }
+        }
+
+        private static void Slide(System.Windows.Media.TranslateTransform t,
+                                  System.Windows.DependencyProperty prop, double to)
+        {
+            var a = new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(150));
+            a.EasingFunction = new System.Windows.Media.Animation.CubicEase
+            {
+                EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+            };
+            t.BeginAnimation(prop, a);
+        }
+
+        /// <summary>气泡点击后弹出的小窗：改名字 / 恢复默认 / 取消。Esc 也能关。</summary>
+        private void BuildNamePopup(string key, System.Windows.Controls.Border anchor)
+        {
+            var stack = new System.Windows.Controls.StackPanel { Margin = new Thickness(11, 9, 11, 9) };
+            var title = new System.Windows.Controls.TextBlock
+            {
+                Text = L10n.T("L.MetricNameEditTitle"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Res("TextPrimary"),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            stack.Children.Add(title);
+
+            var edit = new System.Windows.Controls.TextBox
+            {
+                Text = _s.DisplayName(key),
+                FontSize = 12,
+                MaxLength = 12,
+                Height = 26,
+                Margin = new Thickness(0, 0, 0, 8),
+                Padding = new Thickness(5, 0, 5, 0),
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            edit.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter) { ApplyNameEdit(key, edit.Text, false); e.Handled = true; }
+                else if (e.Key == Key.Escape) { CloseNamePopup(key); e.Handled = true; }
+            };
+            stack.Children.Add(edit);
+
+            // 三枚按钮沿用面板自己的 PrimaryButton / GhostButton 模板，
+            // 不写裸 Button：裸按钮是系统灰方块，跟这张卡的圆角语言完全对不上。
+            var row = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            var save = PopupButton("PrimaryButton", "L.MetricNameSave", 58, new Thickness(0, 0, 6, 0));
+            save.Click += (s, e) => ApplyNameEdit(key, edit.Text, false);
+            var reset = PopupButton("GhostButton", "L.MetricNameResetDefault", 80, new Thickness(0, 0, 6, 0));
+            reset.Click += (s, e) => ApplyNameEdit(key, "", true);
+            var cancel = PopupButton("GhostButton", "L.MetricNameCancel", 58, new Thickness(0));
+            cancel.Click += (s, e) => CloseNamePopup(key);
+            row.Children.Add(save);
+            row.Children.Add(reset);
+            row.Children.Add(cancel);
+            stack.Children.Add(row);
+
+            // 改名窗是窗口内嵌浮层（NamePopupLayer/NamePopupShell），不是独立 Popup 窗口。
+            // 独立 Popup 四角会露 Win32 黑底；内嵌则圆角外自然透明。
+            // 框只有一层，就画在这里；宿主 NamePopupShell 是透明的定位容器，不再画框。
+            // （以前宿主和内容各画一套 Border+圆角，两道 1px 边贴在一起就是「双框」。）
+            var shell = new System.Windows.Controls.Border
+            {
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Child = stack
+            };
+            // 用动态资源而不是 Res()：切主题时底色/边线要跟着变，一次性刷子做不到。
+            shell.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "InputBg");
+            shell.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "WindowBorder");
+            _nameEdits[key] = edit;
+            _nameAnchors[key] = anchor;
+            _namePopups[key] = shell;
+            _nameSaveButtons[key] = save;
+            _nameResetButtons[key] = reset;
+            _nameCancelButtons[key] = cancel;
+            _nameTitles[key] = title;
+        }
+
+        /// <summary>小窗按钮：复用面板的按钮模板，只按内容把内边距收紧到 28 DIP 高。</summary>
+        private System.Windows.Controls.Button PopupButton(string styleKey, string langKey,
+                                                           double width, Thickness margin)
+        {
+            var b = new System.Windows.Controls.Button
+            {
+                Content = L10n.T(langKey),
+                Width = width,
+                Height = 28,
+                Margin = margin,
+                Padding = new Thickness(6, 0, 6, 0),
+                FontSize = 12
+            };
+            var style = TryFindResource(styleKey) as Style;
+            if (style != null) b.Style = style;
+            return b;
+        }
+
+        /// <summary>气泡与小窗的文字是代码写的，不吃 DynamicResource，切语言时要重赋。</summary>
+        private void RefreshMetricLang()
+        {
+            foreach (var kv in _bubbles)
+                kv.Value.ToolTip = L10n.T(kv.Key == "clock" ? "L.MetricDragTip" : "L.MetricNameTip");
+            System.Windows.Controls.TextBlock clockLabel;
+            if (_bubbleLabels.TryGetValue("clock", out clockLabel)) clockLabel.Text = L10n.T("L.Clock");
+            foreach (var kv in _nameTitles) kv.Value.Text = L10n.T("L.MetricNameEditTitle");
+            foreach (var kv in _nameSaveButtons) kv.Value.Content = L10n.T("L.MetricNameSave");
+            foreach (var kv in _nameResetButtons) kv.Value.Content = L10n.T("L.MetricNameResetDefault");
+            foreach (var kv in _nameCancelButtons) kv.Value.Content = L10n.T("L.MetricNameCancel");
+        }
+
+        private void OpenNamePopup(string key)
+        {
+            System.Windows.Controls.Border shell;
+            System.Windows.Controls.TextBox edit;
+            System.Windows.FrameworkElement anchor;
+            if (!_namePopups.TryGetValue(key, out shell) || !_nameEdits.TryGetValue(key, out edit)
+                || !_nameAnchors.TryGetValue(key, out anchor)) return;
+            edit.Text = _s.DisplayName(key);
+            // 同一时刻只挂一个内容；NamePopupLayer 显隐即开窗/关窗。
+            _activeNameKey = key;
+            NamePopupShell.Child = shell;
+            NamePopupLayer.Visibility = Visibility.Visible;
+            PositionNamePopup(anchor);
+            UpdateLayout();
+            edit.Focus();
+            edit.SelectAll();
+        }
+
+        /// <summary>把浮层宿主摆到气泡正下方；贴近右/下边界时往内收，别超出窗口。</summary>
+        private void PositionNamePopup(System.Windows.FrameworkElement anchor)
+        {
+            var p = anchor.TransformToAncestor(this).Transform(new System.Windows.Point(0, anchor.ActualHeight));
+            double left = p.X;
+            double top = p.Y + 4;
+            NamePopupShell.Margin = new Thickness(0);
+            NamePopupLayer.UpdateLayout();
+            double w = NamePopupShell.ActualWidth, h = NamePopupShell.ActualHeight;
+            if (w <= 0 || h <= 0) { NamePopupShell.Margin = new Thickness(left, top, 0, 0); return; }
+            if (left + w > ActualWidth - 6) left = System.Math.Max(6, ActualWidth - 6 - w);
+            if (top + h > ActualHeight - 6) top = System.Math.Max(6, p.Y - h - 4);
+            NamePopupShell.Margin = new Thickness(left, top, 0, 0);
+        }
+
+        private void CloseNamePopup(string key)
+        {
+            NamePopupLayer.Visibility = Visibility.Collapsed;
+            NamePopupShell.Child = null;
+        }
+
+        /// <summary>点浮层空白（圆角外的 Transparent 区域）关掉小窗。</summary>
+        private void OnNamePopupLayerDown(object sender, MouseButtonEventArgs e)
+        {
+            if (NamePopupLayer.Visibility != Visibility.Visible) return;
+            var src = e.OriginalSource as System.Windows.DependencyObject;
+            if (src != null && IsInside(src, NamePopupShell)) return;
+            e.Handled = true;
+            CloseNamePopup(_activeNameKey);
+        }
+
+        private string _activeNameKey;
+
+        /// <summary>保存 / 恢复默认共用一个入口，自检也走这里，不另写一份。</summary>
+        private void ApplyNameEdit(string key, string text, bool resetToDefault)
+        {
+            CloseNamePopup(key);
+            if (_loading) return;
+            if (!resetToDefault)
+            {
+                string v = (text ?? "").Trim();
+                if (v.Length > 12) v = v.Substring(0, 12);
+                if (v == _s.DisplayName(key)) return;
+                _s.SetDisplayName(key, v);
+            }
+            else
+            {
+                if (_s.RawName(key).Length == 0) return;
+                _s.SetDisplayName(key, "");
+            }
+            System.Windows.Controls.TextBlock label;
+            if (_bubbleLabels.TryGetValue(key, out label)) label.Text = _s.DisplayName(key);
+            Emit();
+        }
+
+        private void CommitMetricName(string key, System.Windows.Controls.TextBox box)
+        {
+            ApplyNameEdit(key, box == null ? "" : box.Text, false);
+        }
+
+        private void RefreshMetricNames()
+        {
+            foreach (var kv in _bubbleLabels)
+            {
+                if (kv.Key == "clock") continue;
+                kv.Value.Text = _s.DisplayName(kv.Key);
+            }
+        }
+
+        /// <summary>
+        /// 逻辑顺序 0..9 = 左列自上而下 0..4，右列自上而下 5..9。
+        /// UniformGrid 按行优先摆放 Children，所以这里必须交错添加：
+        /// 物理 #0=逻辑0(左行0) / #1=逻辑5(右行0) / #2=逻辑1(左行1) / #3=逻辑6(右行1) …
+        /// </summary>
+        private void RebuildMetricOrder()
+        {
+            InitMetricModules();
+            MetricHost.Children.Clear();
+            var keys = _s.OrderedKeys();
+            int half = (keys.Count + 1) / 2;
+            for (int r = 0; r < half; r++)
+            {
+                AddMetricChild(keys[r]);
+                int right = r + half;
+                if (right < keys.Count) AddMetricChild(keys[right]);
+            }
+        }
+
+        private void AddMetricChild(string key)
+        {
+            System.Windows.Controls.Grid g;
+            if (_modules.TryGetValue(key, out g)) MetricHost.Children.Add(g);
+        }
+
+        /// <summary>UniformGrid 物理下标 → 用户可理解的逻辑顺序下标（列优先）。</summary>
+        private int PhysicalToLogical(int physical)
+        {
+            int half = (MetricHost.Children.Count + 1) / 2;
+            return physical % 2 == 0 ? physical / 2 : half + physical / 2;
+        }
+
+        /// <summary>
+        /// 落点 → 逻辑插入下标（列优先）。按 UniformGrid 的**格子**算，而不是按模块的
+        /// 当前位置算 —— 拖动时被拖项跟着鼠标跑、其他项正在滑动，量它们的 rect 会自己追自己。
+        /// </summary>
+        private int MetricDropIndex(System.Windows.Point p)
+        {
+            int n = MetricHost.Children.Count;
+            if (n == 0) return 0;
+            double cellW = MetricHost.ActualWidth / 2.0;
+            double cellH = MetricHost.ActualHeight / 5.0;
+            if (cellW <= 0 || cellH <= 0) return n;
+            int col = p.X < cellW ? 0 : 1;
+            int row = (int)System.Math.Floor(p.Y / cellH);
+            if (row < 0) row = 0;
+            if (row > 4) row = 4;
+            int physical = row * 2 + col;
+            if (physical >= n) physical = n - 1;
+            return PhysicalToLogical(physical);
+        }
+
+        /// <summary>
+        /// 实时拖动的落点：**指针所在的格子**（不是模块中心、也不是内容边距推算）。
+        ///
+        /// 为什么最终选这个锚点 —— 前两版都失败，失败原因不同但同源：都想用「模块几何」
+        /// 去猜用户的意图，而用户的判断依据其实是光标压到了哪。
+        ///   · 版本 A 用指针 → 但 Reordered 多减了一次 target，往返会钉在上一格（已修）。
+        ///   · 版本 B 用格心 → 模块在格内贴顶、又带 10 DIP 底距（cellH=32、内容 22），
+        ///     上移半格就换格，可见内容离目标还差 58 DIP，表现为「没碰到就动」。
+        /// 指针锚点没有中间变量，用户看到光标进入哪一格就换到哪一格，与画面一致。
+        ///
+        /// 5 DIP 死区按行、列分别算：贴着格线抖动时不来回换序。
+        /// </summary>
+        private int MetricDropIndexByPointer(System.Windows.Point p)
+        {
+            int n = MetricHost.Children.Count;
+            if (n == 0) return 0;
+            double cellW = MetricHost.ActualWidth / 2.0;
+            double cellH = MetricHost.ActualHeight / 5.0;
+            if (cellW <= 0 || cellH <= 0) return _dragTarget < 0 ? 0 : _dragTarget;
+
+            int row = (int)System.Math.Floor(p.Y / cellH);
+            if (row < 0) row = 0;
+            if (row > 4) row = 4;
+            int col = p.X < cellW ? 0 : 1;
+
+            if (_dragTarget < 0) return PhysicalToLogical(Math_Clamp(row * 2 + col, n));
+
+            int half = (n + 1) / 2;
+            int curPhys = _dragTarget < half ? _dragTarget * 2 : (_dragTarget - half) * 2 + 1;
+            int curRow = curPhys / 2, curCol = curPhys % 2;
+
+            const double deadband = 5.0;
+            if (row != curRow)
+            {
+                double edge = row > curRow ? row * cellH : (row + 1) * cellH;
+                if (System.Math.Abs(p.Y - edge) < deadband) row = curRow;
+            }
+            if (col != curCol)
+            {
+                double edge = col > curCol ? col * cellW : (col + 1) * cellW;
+                if (System.Math.Abs(p.X - edge) < deadband) col = curCol;
+            }
+            int res = PhysicalToLogical(Math_Clamp(row * 2 + col, n));
+            if (DragTracePath != null)
+                DragLog(string.Format("[cell] ptr=({0:0.0},{1:0.0}) cell={2:0.0}x{3:0.0} r={4} c={5} cur(r={6},c={7}) tgt={8} prev={9}",
+                    p.X, p.Y, cellW, cellH, row, col, curRow, curCol, res, _dragTarget));
+            return res;
+        }
+
+        private static int Math_Clamp(int physical, int n)
+        {
+            if (physical < 0) return 0;
+            if (physical >= n) return n - 1;
+            return physical;
+        }
+
+        /// <summary>自检也走这个入口；与实时拖动共用 Reordered。</summary>
+        private void ApplyMetricDrop(string key, int target)
+        {
+            _s.SetOrder(Reordered(_s.OrderedKeys(), key, target));
+            RebuildMetricOrder();
+            Emit();
+        }
+
+        // ---- 诊断用：模块数量 / 当前顺序 / 模式 ----
+        public int MetricModuleCount { get { return MetricHost.Children.Count; } }
+
+        public System.Windows.FrameworkElement MetricHostElement { get { return MetricHost; } }
+
+        /// <summary>逻辑顺序：左列自上而下，然后右列自上而下 —— 与浮窗顺序一致。</summary>
+        public string[] MetricOrderForAudit
+        {
+            get
+            {
+                var list = new System.Collections.Generic.List<string>();
+                var kids = MetricHost.Children;
+                for (int i = 0; i < kids.Count; i += 2) AddTag(list, kids[i]);   // 左列
+                for (int i = 1; i < kids.Count; i += 2) AddTag(list, kids[i]);   // 右列
+                return list.ToArray();
+            }
+        }
+
+        private static void AddTag(System.Collections.Generic.List<string> list, object child)
+        {
+            var fe = child as System.Windows.FrameworkElement;
+            if (fe != null && fe.Tag != null) list.Add(fe.Tag.ToString());
+        }
+
+        /// <summary>自检用：某 key 当前落在 UniformGrid 的第几个物理格里。</summary>
+        public int MetricPhysicalIndexForAudit(string key)
+        {
+            for (int i = 0; i < MetricHost.Children.Count; i++)
+            {
+                var fe = MetricHost.Children[i] as System.Windows.FrameworkElement;
+                if (fe != null && fe.Tag != null && fe.Tag.ToString() == key) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>自检用：界面上还有没有上一版那种三横线手柄（应为 0）。</summary>
+        public int MetricGripCount
+        {
+            get
+            {
+                int n = 0;
+                CountCursor(MetricHost, ref n);
+                return n;
+            }
+        }
+
+        private static void CountCursor(System.Windows.DependencyObject root, ref int n)
+        {
+            var fe = root as System.Windows.FrameworkElement;
+            if (fe != null && fe.Cursor == Cursors.SizeAll) n++;
+            int c = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < c; i++) CountCursor(VisualTreeHelper.GetChild(root, i), ref n);
+        }
+
+        /// <summary>
+        /// 自检专用：走真实拖拽重排链路（同一个 BeginDrag / SetPreviewOrder / Reordered）。
+        /// 鼠标事件本身没法在离屏探针里合成到指定坐标，所以这里喂坐标，
+        /// 覆盖的是「拖动到底有没有按列优先落位」这一条。
+        /// </summary>
+        public string[] LiveDragForAudit(string key, System.Windows.Point from, System.Windows.Point to)
+        {
+            _dragKey = key;
+            _dragArmed = true;
+            _dragOrigin = from;
+            BeginDrag(to, false);
+            _dragArmed = false;      // 离屏探针没有真实按键，别让窗口级 MouseMove 走 CancelDrag
+            _dragGhost = new System.Windows.Point(to.X - _grabOffset.X, to.Y - _grabOffset.Y);
+            MoveGhost();
+            _dragTarget = MetricDropIndexByPointer(to);
+            _previewOrder = Reordered(_previewOrder, key, _dragTarget);
+            SetPreviewOrder(_previewOrder);
+            _s.SetOrder(_previewOrder);
+            CancelDrag();
+            RebuildMetricOrder();
+            UpdateLayout();
+            return MetricOrderForAudit;
+        }
+
+        /// <summary>
+        /// 自检专用：一次拖动里的多次 Move —— 鼠标先扫过更上方的格子，再回到目标格。
+        /// 回归用：旧版 Reordered 在 target>from 时多减一次，扫过去再回来会被钉在上一格，
+        /// 表现为「我想拖到 X 上面，X 上面的 Y 却动了」。points 全是 MetricHost 坐标。
+        /// </summary>
+        public string[] LiveDragSequenceForAudit(string key, System.Windows.Point[] points,
+                                                  System.Windows.Point grabOffset)
+        {
+            if (points == null || points.Length == 0) return MetricOrderForAudit;
+            _dragKey = key;
+            _dragArmed = true;
+            _dragOrigin = new System.Windows.Point(points[0].X + grabOffset.X,
+                                                   points[0].Y + grabOffset.Y);
+            BeginDrag(_dragOrigin, false);
+            _dragArmed = false;
+            // 探针里 points 是**指针位置**（与真实拖动同一锚点）：ghost 用来摆视觉，
+            // 落点只看指针在哪一格 —— 两者都用调用方给的坐标，不依赖离屏后可能过期的布局。
+            _grabOffset = grabOffset;
+            for (int i = 0; i < points.Length; i++)
+            {
+                _dragGhost = new System.Windows.Point(points[i].X - grabOffset.X,
+                                                      points[i].Y - grabOffset.Y);
+                MoveGhost();
+                _dragTarget = MetricDropIndexByPointer(points[i]);
+                _previewOrder = Reordered(_previewOrder, key, _dragTarget);
+                SetPreviewOrder(_previewOrder);
+            }
+            _s.SetOrder(_previewOrder);
+            CancelDrag();
+            RebuildMetricOrder();
+            UpdateLayout();
+            return MetricOrderForAudit;
+        }
+
+        /// <summary>
+        /// 自检专用：走**真实的收尾链路**（CommitDrag），并且故意让起手落在 CheckBox 上。
+        ///
+        /// 回归用：v1.2.0 在抬起里写 <c>ButtonBase.IsPressedProperty</c>（只读 DP，
+        /// 外部 SetValue 必抛 InvalidOperationException），而异常发生在 <c>SetOrder</c> 之前，
+        /// 于是每次拖动都「排好了序却不落地」，面板还被留在半截状态。
+        /// 这个异常会被 AppDomain 处理器吞掉 —— 光看「程序没崩」永远发现不了，
+        /// 必须在这里主动调一遍并把结果回给断言。
+        ///
+        /// 返回值：<c>ok|顺序|状态|粘滞</c>，全部命中才算过。
+        /// </summary>
+        public string CommitDragForAudit(string key, System.Windows.Point from, System.Windows.Point to)
+        {
+            string before = string.Join(",", _s.OrderedKeys());
+
+            _dragKey = key;
+            _dragArmed = true;
+            _dragOrigin = from;
+            BeginDrag(from, false);
+            _dragArmed = false;
+            _dragCheckbox = MetricSwitchFor(key) as System.Windows.Controls.CheckBox;
+
+            _dragGhost = new System.Windows.Point(to.X - _grabOffset.X, to.Y - _grabOffset.Y);
+            MoveGhost();
+            int t = MetricDropIndexByPointer(to);
+            if (t != _dragTarget)
+            {
+                _dragTarget = t;
+                _previewOrder = Reordered(_previewOrder, key, t);
+                SetPreviewOrder(_previewOrder);
+            }
+
+            string err = null;
+            try { CommitDrag("probe"); }
+            catch (Exception ex) { err = ex.GetType().Name; }
+
+            string after = string.Join(",", _s.OrderedKeys());
+            return string.Format("{0}|{1}|{2}|{3}|changed={4}",
+                err == null ? "ok" : "throw:" + err,
+                after,
+                _dragging ? "dragging" : "idle",
+                _dragKey == null ? "clean" : "sticky",
+                before != after);
+        }
+
+        /// <summary>
+        /// 诊断专用：把一次拖动按密集步长走一遍，只在 target 变化时记录
+        /// 「模块左上 y / target / 当时的完整顺序」。用来定案「没碰到 X 却动了 Y」
+        /// 到底发生在哪一格边界，避免靠截图或手感猜。
+        /// </summary>
+        public string DragTraceForAudit(string key, double x, double fromY, double toY,
+                                        double stepY, System.Windows.Point grabOffset)
+        {
+            _dragKey = key;
+            _dragArmed = true;
+            _dragOrigin = new System.Windows.Point(x + grabOffset.X, fromY + grabOffset.Y);
+            BeginDrag(_dragOrigin, false);
+            _dragArmed = false;
+            _grabOffset = grabOffset;
+
+            double cellW = MetricHost.ActualWidth / 2.0, cellH = MetricHost.ActualHeight / 5.0;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendFormat("cell={0:0.0}x{1:0.0} host={2:0.0}x{3:0.0} ",
+                cellW, cellH, MetricHost.ActualWidth, MetricHost.ActualHeight);
+            for (double y = fromY; y >= toY - 0.01; y -= stepY)
+            {
+                var ptr = new System.Windows.Point(x, y);
+                _dragGhost = new System.Windows.Point(ptr.X - grabOffset.X, ptr.Y - grabOffset.Y);
+                MoveGhost();
+                int t = MetricDropIndexByPointer(ptr);
+                if (t != _dragTarget)
+                {
+                    _dragTarget = t;
+                    _previewOrder = Reordered(_previewOrder, key, t);
+                    SetPreviewOrder(_previewOrder);
+                    sb.AppendFormat("| y={0:0.0} t={1} [{2}] ", y, t,
+                        string.Join(",", _previewOrder));
+                }
+            }
+            CancelDrag();
+            RebuildMetricOrder();
+            UpdateLayout();
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 自检专用：改名窗走窗口内嵌浮层（圆角外透明，杜绝四角黑块），不再是独立 Popup。
+        /// 验证：浮层背景 Transparent、内容边框是圆角、且内容挂得到宿主上。
+        /// </summary>
+        public bool NamePopupLayeredForAudit(string key)
+        {
+            System.Windows.Controls.Border shell;
+            if (!_namePopups.TryGetValue(key, out shell)) return false;
+            var layerBg = NamePopupLayer.Background as System.Windows.Media.SolidColorBrush;
+            if (layerBg == null || layerBg.Color.A != 0) return false;
+            // 框只能有一层：内容容器带 1px 边框 + 7 圆角，宿主只做透明定位。
+            // 两道 1px 线贴在一起就是用户看到的「双框」。
+            if (shell.BorderThickness.Left <= 0) return false;
+            if (shell.CornerRadius.TopLeft <= 0) return false;
+            if (NamePopupShell.BorderThickness.Left != 0) return false;
+            if (NamePopupShell.CornerRadius.TopLeft != 0) return false;
+            // 真开一次：内容必须挂到宿主 Border 上，且浮层可见。
+            OpenNamePopup(key);
+            bool ok = ReferenceEquals(NamePopupShell.Child, shell)
+                      && NamePopupLayer.Visibility == Visibility.Visible;
+            CloseNamePopup(key);
+            return ok;
+        }
+
+        /// <summary>自检专用：左侧名称能起拖、开关轨道不能起拖。</summary>
+        public string DragHandleProbeForAudit(string key)
+        {
+            var cb = MetricSwitchFor(key) as System.Windows.Controls.CheckBox;
+            if (cb == null || cb.Template == null) return "no-checkbox";
+            var track = cb.Template.FindName("Track", cb) as System.Windows.DependencyObject;
+            var label = FindChild<System.Windows.Controls.TextBlock>(cb);
+            bool trackBlocked = track != null && IsOnSwitchTrack(track);
+            bool labelAllowed = label != null && !IsOnSwitchTrack(label);
+            return (trackBlocked && labelAllowed) ? "ok" : "track=" + trackBlocked + ",label=" + labelAllowed;
+        }
+
+        /// <summary>自检专用：面板正在编辑的那份设置（浮窗断言要用同一份实例）。</summary>
+        public AppSettings SettingsForAudit { get { return _s; } }
 
         /// <summary>诊断用：三个位置按钮，供「等宽、不越界」的断言。</summary>
         public System.Windows.FrameworkElement[] PositionButtons()
@@ -178,13 +1260,170 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
-        /// 诊断用：显示项目卡里的十个开关，顺序是「左列 5 个 + 右列 5 个」。
-        /// 两列布局光看截图会漏掉文字被压窄、列间重叠这类问题，必须有 rect 可量。
+        /// 诊断用：显示项目卡里的十个开关，顺序 = 面板上实际从左上到右下的顺序
+        /// （v1.2.0 起可以拖动排序，写死下标等于把断言焊在默认布局上）。
         /// </summary>
         public System.Windows.FrameworkElement[] MetricSwitches()
         {
-            return new System.Windows.FrameworkElement[]
-            { ChkCpu, ChkMem, ChkFps, ChkLow, ChkFrameTime, ChkVram, ChkClock, ChkGpu, ChkCpuTemp, ChkGpuTemp };
+            var list = new System.Collections.Generic.List<System.Windows.FrameworkElement>();
+            foreach (object c in MetricHost.Children)
+            {
+                var fe = c as System.Windows.FrameworkElement;
+                if (fe == null || fe.Tag == null) continue;
+                var cb = MetricSwitchFor(fe.Tag.ToString());
+                if (cb != null) list.Add(cb);
+            }
+            return list.ToArray();
+        }
+
+        // ---- 诊断用：模块化之后按 key 取件，不必再猜下标 ----
+
+        /// <summary>显示项模块，顺序 = 面板上实际顺序。Tag 就是指标 key。</summary>
+        public System.Windows.FrameworkElement[] MetricModules()
+        {
+            var list = new System.Collections.Generic.List<System.Windows.FrameworkElement>();
+            foreach (object c in MetricHost.Children)
+            {
+                var fe = c as System.Windows.FrameworkElement;
+                if (fe != null) list.Add(fe);
+            }
+            return list.ToArray();
+        }
+
+        public string MetricKeyOf(System.Windows.FrameworkElement module)
+        {
+            return module == null || module.Tag == null ? "" : module.Tag.ToString();
+        }
+
+        /// <summary>反过来：这枚开关属于哪个指标。</summary>
+        public string MetricKeyFor(System.Windows.FrameworkElement switchFe)
+        {
+            if (switchFe == null) return "";
+            foreach (var kv in _units)
+            {
+                if (ReferenceEquals(kv.Value, switchFe)) return kv.Key;
+                if (ReferenceEquals(MetricSwitchFor(kv.Key), switchFe)) return kv.Key;
+            }
+            return "";
+        }
+
+        /// <summary>模块里的监控项本体（FT / CT 是 StackPanel，取里面的 CheckBox）。</summary>
+        public System.Windows.FrameworkElement MetricSwitchFor(string key)
+        {
+            System.Windows.FrameworkElement unit;
+            if (!_units.TryGetValue(key, out unit) || unit == null) return null;
+            var cb = unit as System.Windows.Controls.CheckBox;
+            if (cb != null) return cb;
+            return FindChild<System.Windows.Controls.CheckBox>(unit);
+        }
+
+        /// <summary>模块右侧的名称气泡（时间块也有一枚，只是不弹改名小窗）。</summary>
+        public System.Windows.FrameworkElement MetricNameBoxFor(string key)
+        {
+            System.Windows.Controls.Border bubble;
+            return _bubbles.TryGetValue(key, out bubble) ? bubble : null;
+        }
+
+        /// <summary>气泡里的文字，改名后必须跟着变。</summary>
+        public string MetricBubbleTextFor(string key)
+        {
+            System.Windows.Controls.TextBlock label;
+            return _bubbleLabels.TryGetValue(key, out label) ? label.Text ?? "" : "";
+        }
+
+        /// <summary>自检用：点气泡是否弹出了改名小窗（内嵌浮层可见且挂的是该 key 的内容）。</summary>
+        public bool NamePopupOpenForAudit(string key)
+        {
+            System.Windows.Controls.Border shell;
+            return _namePopups.TryGetValue(key, out shell)
+                   && NamePopupLayer.Visibility == Visibility.Visible
+                   && ReferenceEquals(NamePopupShell.Child, shell);
+        }
+
+        /// <summary>自检用：模拟用户点气泡，返回小窗是否真的弹出来。</summary>
+        public bool OpenNamePopupForAudit(string key)
+        {
+            OpenNamePopup(key);
+            return NamePopupOpenForAudit(key);
+        }
+
+        public void CloseNamePopupForAudit(string key) { CloseNamePopup(key); }
+
+        /// <summary>开关模板里那条轨道（判「左右两列开关是否真的齐」只能量它）。</summary>
+        public System.Windows.FrameworkElement MetricTrackFor(string key)
+        {
+            var cb = MetricSwitchFor(key) as System.Windows.Controls.Control;
+            if (cb == null || cb.Template == null) return null;
+            return cb.Template.FindName("Track", cb) as System.Windows.FrameworkElement;
+        }
+
+        /// <summary>自检专用：把某个指标拖到第 target 位（走与拖放完全相同的一条路）。</summary>
+        public string[] MoveMetricForAudit(string key, int target)
+        {
+            ApplyMetricDrop(key, target);
+            UpdateLayout();
+            return MetricOrderForAudit;
+        }
+
+        /// <summary>配图用：取名窗的可视树，单独出图核对按钮样式。</summary>
+        public System.Windows.FrameworkElement NamePopupVisualForAudit(string key)
+        {
+            System.Windows.Controls.Border shell;
+            if (!_namePopups.TryGetValue(key, out shell)) return null;
+            // 出图截的是内容容器 —— 框画在它身上，宿主只是透明定位壳。
+            if (NamePopupShell.Child == null) OpenNamePopup(key);
+            return shell;
+        }
+
+        /// <summary>自检专用：点气泡 → 在小窗里敲名字 → 点保存，走真实链路。</summary>
+        public string CommitMetricNameForAudit(string key, string text)
+        {
+            System.Windows.Controls.Button save;
+            System.Windows.Controls.TextBox edit;
+            if (!_nameSaveButtons.TryGetValue(key, out save) || !_nameEdits.TryGetValue(key, out edit)) return "";
+            OpenNamePopup(key);
+            edit.Text = text;
+            save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            UpdateLayout();
+            return MetricBubbleTextFor(key);
+        }
+
+        /// <summary>自检专用：点气泡 → 点「恢复默认」。</summary>
+        public string ResetMetricNameForAudit(string key)
+        {
+            System.Windows.Controls.Button reset;
+            if (!_nameResetButtons.TryGetValue(key, out reset)) return "";
+            OpenNamePopup(key);
+            reset.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            UpdateLayout();
+            return MetricBubbleTextFor(key);
+        }
+
+        /// <summary>自检专用：改完设置后把面板重排回去（探针还原时要让界面跟着回到原样）。</summary>
+        public void RebuildMetricOrderForAudit()
+        {
+            RebuildMetricOrder();
+            UpdateLayout();
+        }
+
+        public void RefreshMetricNamesForAudit()
+        {
+            RefreshMetricNames();
+            UpdateLayout();
+        }
+
+        private static T FindChild<T>(System.Windows.DependencyObject root) where T : System.Windows.DependencyObject
+        {
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var c = VisualTreeHelper.GetChild(root, i);
+                var hit = c as T;
+                if (hit != null) return hit;
+                var deep = FindChild<T>(c);
+                if (deep != null) return deep;
+            }
+            return null;
         }
 
         /// <summary>
@@ -242,10 +1481,14 @@ namespace PerfOverlay.Views
             var bs = BehaviorSwitches();
             for (int i = 0; i < bs.Length; i++) add(behNames[i], bs[i]);
 
-            string[] metNames = { "ChkCpu", "ChkMem", "ChkFps", "ChkLow", "ChkFrameTime",
-                                  "ChkVram", "ChkClock", "ChkGpu", "ChkCpuTemp", "ChkGpuTemp" };
+            // 显示项可以拖动排序：名字必须从 key 取，不能按下标配对 ——
+            // 用户拖过一次之后下标就全变了，配错的名字会让「切换语言零位移」误报成漂移。
             var ms = MetricSwitches();
-            for (int i = 0; i < ms.Length; i++) add(metNames[i], ms[i]);
+            foreach (var fe in ms)
+            {
+                string k = MetricKeyFor(fe);
+                add("Chk" + (k.Length == 0 ? "?" : k), fe);
+            }
 
             string[] cardNames = { "CardDisplay", "CardAppearance", "CardBehavior", "CardFrame" };
             var cs = Cards();
@@ -260,14 +1503,13 @@ namespace PerfOverlay.Views
         /// 诊断用：开关的「轨道」矩形 —— 光比 CheckBox 的 Top 是不够的。
         /// CheckBox 高度由内容撑开，同一行左右两个高度不等时（文字换行）Top 相同
         /// 而轨道中心差一截，肉眼就是「左右两列开关没对齐」。
+        /// v1.2.0 起显示项目改成可拖动模块，轨道按 key 单独取（见 MetricTrackFor），
+        /// 这里只留「行为」四枚，顺序仍是左列 2 个 + 右列 2 个。
         /// </summary>
         public System.Windows.FrameworkElement[] SwitchTracks()
         {
             var list = new System.Collections.Generic.List<System.Windows.FrameworkElement>();
-            var all = new System.Collections.Generic.List<System.Windows.FrameworkElement>();
-            all.AddRange(MetricSwitches());
-            all.AddRange(BehaviorSwitches());
-            foreach (var fe in all)
+            foreach (var fe in BehaviorSwitches())
             {
                 var cb = fe as System.Windows.Controls.Control;
                 if (cb == null) continue;
@@ -431,6 +1673,11 @@ namespace PerfOverlay.Views
             ChkTray.IsChecked = _s.ShowTrayIcon;
             ShowHotkey(_s.Hotkey, false, null);
             SetPositionMode(-1);
+
+            // 显示项：先按配置重排模块，再把自定义名称灌回输入框。
+            // 顺序与名称都存在 _s 里，Bind 是唯一能把它们同步到界面的入口。
+            RebuildMetricOrder();
+            RefreshMetricNames();
 
             // 以注册表实际状态为准：用户可能在别处删过启动项
             ChkStartup.IsChecked = StartupHelper.IsEnabled;
@@ -698,6 +1945,8 @@ namespace PerfOverlay.Views
             _s.ClickThrough = ChkThrough.IsChecked == true;
             _s.ShowTrayIcon = ChkTray.IsChecked == true;
             _s.StartWithWindows = ChkStartup.IsChecked == true;
+            // ItemOrder / NameXxx 不在这里读：它们由拖动与改名事件直接写进 _s，
+            // 这里再读一遍反而会拿到界面初始化时的旧值。
         }
 
         private void Emit()
@@ -780,6 +2029,7 @@ namespace PerfOverlay.Views
             // 不吃 DynamicResource —— 语言切了必须在这里重赋一次，否则一直挂着旧语言那句。
             ApplyTrayLock();
             RefreshProductTag();
+            RefreshMetricLang();
         }
 
         /// <summary>
@@ -1185,6 +2435,13 @@ namespace PerfOverlay.Views
         /// <summary>诊断用：热键框与它当前显示的文字，供布局断言。</summary>
         public System.Windows.FrameworkElement HotkeyBoxElement { get { return HotkeyBox; } }
         public string HotkeyText { get { return TxtHotkey.Text; } }
+
+        /// <summary>
+        /// 诊断用：热键这一整行（输入框 + 右侧「常显 / 自动」）。
+        /// v1.2.0 加了模式段之后，输入框不再与上面那排按钮右端重合 ——
+        /// 对齐的判据要落到这一行整体上，不然改对了布局反而报错。
+        /// </summary>
+        public System.Windows.FrameworkElement HotkeyRowElement { get { return HotkeyRow; } }
 
         /// <summary>按主题取色：错误红与聚焦蓝都由主题决定，深色下用更亮的红才看得清。</summary>
         private Brush Res(string key)

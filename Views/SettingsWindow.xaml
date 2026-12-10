@@ -187,54 +187,51 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- ===== 左上：显示项目（两列 × 五行） =====
-                     0.9.5 把「温度 CT/GT」拆成 CT、GT 两个开关，项目从 8 个变 9 个。
-                     仍然用两列（左侧 4 项、右侧 5 项），只是行间隙从 12 收到 10、
-                     卡片内边距从 15,13 收到 14,12：多出来的一行不至于把窗口撑高，
-                     文字也一个字都不用缩。 -->
+                <!-- ===== 左上：显示项目（可拖动排序 / 名称可改） =====
+                     v1.2.0 起从静态两列网格改成「模块」：每项 = 拖动手柄 + 开关 + 浮窗名称。
+                     顺序即浮窗显示顺序（从上到下、从左到右）；名称点击即改。
+                     所有 CheckBox 仍保留原有 x:Name 与事件，代码把它们从池子里取出来
+                     包进模块 —— 这样 Bind / Collect / RefreshTempUi 一行都不用改。 -->
                 <Border x:Name="CardDisplay" Grid.Row="0" Grid.Column="0" Style="{StaticResource Card}" Padding="14,12">
-                    <!-- 标题贴卡内左上，开关组仍旧是原来那个垂直中心。
-                         做法是把标题占的 26 DIP（18 字高 + 8 下边距）从「整块居中」里拿出来贴顶，
-                         剩下的区域自己再居中：新中心 = (26 + H) / 2，正好等于原来整块居中的
-                         中心 H/2 + 13 —— 换句话说，标题上去了，开关一个像素都没动。 -->
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock x:Name="TxtTitleDisplay" Grid.Row="0" Text="{DynamicResource L.SecDisplay}"
-                                   Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock x:Name="TxtTitleDisplay" Text="{DynamicResource L.SecDisplay}"
+                                       Style="{StaticResource SectionTitle}" Margin="0" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource InfoTip}" Margin="5,0,0,0">
+                                <TextBlock Text="i" FontSize="9" FontWeight="Bold"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextHint}" />
+                                <Border.ToolTip>
+                                    <ToolTip MaxWidth="330">
+                                        <TextBlock TextWrapping="Wrap" Text="{DynamicResource L.DisplayOrderTip}" />
+                                    </ToolTip>
+                                </Border.ToolTip>
+                            </Border>
+                        </StackPanel>
 
-                        <Grid Grid.Row="1" VerticalAlignment="Center">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="14" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
+                        <!-- 两列等宽。Children 交错添加，逻辑顺序 = 左列自上而下 → 右列自上而下 -->
+                        <UniformGrid x:Name="MetricHost" Grid.Row="1" Columns="2" VerticalAlignment="Center" />
 
-                            <!-- 第一列：性能三项 + 帧率（四个老项目，位置不动） -->
-                            <CheckBox x:Name="ChkCpu" Grid.Row="0" Grid.Column="0"
+                        <!-- 单元池：只作字段与事件的宿主，初始化后所有子元素被搬进 MetricHost -->
+                        <Grid x:Name="MetricPool" Visibility="Collapsed">
+                            <CheckBox x:Name="ChkCpu"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.CpuUsage}"
-                                      Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
-                            <CheckBox x:Name="ChkMem" Grid.Row="1" Grid.Column="0"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <CheckBox x:Name="ChkMem"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.MemUsage}"
-                                      Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
-                            <CheckBox x:Name="ChkFps" Grid.Row="2" Grid.Column="0"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <CheckBox x:Name="ChkFps"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.Fps}"
                                       ToolTip="{DynamicResource L.FpsTip}"
-                                      Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
-                            <CheckBox x:Name="ChkLow" Grid.Row="3" Grid.Column="0"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <CheckBox x:Name="ChkLow"
                                       Style="{StaticResource Switch}" Content="1% Low"
                                       ToolTip="{DynamicResource L.LowTip}"
-                                      Margin="0,0,0,10"
                                       Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
 
                             <!-- FT 帧时：0.9.8 起取代「显示延迟」。
@@ -242,7 +239,7 @@
                                  全屏独占时系统根本不给，只能长期显示空值；帧时取自
                                  msBetweenPresents，与帧数同一批样本，任何渲染路径都有值。
                                  小圈里放「什么是帧时」+ 体感阈值。 -->
-                            <StackPanel Grid.Row="4" Grid.Column="0" Orientation="Horizontal">
+                            <StackPanel Orientation="Horizontal">
                                 <CheckBox x:Name="ChkFrameTime"
                                           Style="{StaticResource Switch}" Content="{DynamicResource L.FrameTime}"
                                           ToolTip="{DynamicResource L.FrameTimeTip}"
@@ -270,31 +267,29 @@
                                 </Border>
                             </StackPanel>
 
-                            <!-- 第二列：显存 / 时间 / GPU / CT / GT（默认关闭的都在这一列） -->
-                            <CheckBox x:Name="ChkVram" Grid.Row="0" Grid.Column="2"
+                            <CheckBox x:Name="ChkVram"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.Vram}"
                                       ToolTip="{DynamicResource L.VramTip}"
-                                      Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
-                            <CheckBox x:Name="ChkClock" Grid.Row="1" Grid.Column="2"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <CheckBox x:Name="ChkClock"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.Clock}"
                                       ToolTip="{DynamicResource L.ClockTip}"
-                                      Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
-                            <CheckBox x:Name="ChkGpu" Grid.Row="2" Grid.Column="2"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <CheckBox x:Name="ChkGpu"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.GpuUsage}"
                                       ToolTip="{DynamicResource L.GpuUsageTip}"
-                                      Margin="0,0,0,10" Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
-                            <StackPanel Grid.Row="3" Grid.Column="2" Orientation="Horizontal">
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <StackPanel Orientation="Horizontal">
                                 <CheckBox x:Name="ChkCpuTemp"
                                           Style="{StaticResource Switch}" Content="{DynamicResource L.CpuTemp}"
                                           ToolTip="{DynamicResource L.CpuTempTip}"
-                                          Margin="0,0,0,10"
                                           Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                                 <Button x:Name="BtnTempWarn" Style="{StaticResource TempWarn}"
                                         Visibility="Collapsed" Click="OnTempWarnClick"
-                                        Margin="3,0,0,10"
+                                        Margin="3,0,0,0"
                                         ToolTip="{DynamicResource L.CpuTempWarnTip}" />
                             </StackPanel>
-                            <CheckBox x:Name="ChkGpuTemp" Grid.Row="4" Grid.Column="2"
+                            <CheckBox x:Name="ChkGpuTemp"
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.GpuTemp}"
                                       ToolTip="{DynamicResource L.GpuTempTip}"
                                       Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
@@ -565,11 +560,13 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
 
-                                <!-- 右对齐：让「右上」的右侧正好压在下方热键框的右框上。
-                                     左对齐时三枚按钮 + 屏幕切换段的总宽会顶破列宽 0.8 DIP，
-                                     最后一枚的右边框被裁掉一条，看上去像「显示不全」。 -->
+                                <!-- Stretch（而不是 Right）：这一列宽由「最宽的那一行」定，
+                                     两行各自按内容宽度靠右排时，单屏少掉屏幕切换段之后
+                                     按钮组会比热键框窄一截、左端错开 40 多 DIP。
+                                     Stretch 之后两行同宽，按钮组从左起排、热键框吃掉剩余宽度，
+                                     左端与右端就同时对齐了。 -->
                                 <StackPanel x:Name="PosRow" Grid.Row="0" Orientation="Horizontal"
-                                            HorizontalAlignment="Right">
+                                            HorizontalAlignment="Stretch">
                                     <!-- 屏幕切换：一枚小显示器 + 屏号，点哪块就把浮窗搬到哪块。
                                          放在「左上」左边（用户指定），单屏时整块隐藏。
                                          段数由代码按实际屏数生成，最多四段。 -->
@@ -595,21 +592,30 @@
                                      靠的是与 PosRow 同处一个网格列（Stretch），而不是绑 ActualWidth。
                                      绑定写法会让「列宽 ← 按钮组」与「按钮组 ← 列宽」互为因果，
                                      列被压窄时按钮组越过左边界，首枚按钮的边框就被裁掉了。 -->
-                                <Border Grid.Row="1" x:Name="HotkeyBox" Height="28"
-                                        Margin="0,10,0,0"
-                                        Background="{DynamicResource InputBg}"
-                                        BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1"
-                                        CornerRadius="6" Cursor="Hand" Focusable="True"
-                                        FocusVisualStyle="{x:Null}"
-                                        MouseLeftButtonDown="OnHotkeyBoxClick"
-                                        PreviewKeyDown="OnHotkeyKeyDown"
-                                        LostKeyboardFocus="OnHotkeyLostFocus"
-                                        ToolTip="{DynamicResource L.HotkeyTip}">
-                                    <TextBlock x:Name="TxtHotkey" Text="{DynamicResource L.HotkeyNone}" FontSize="12"
-                                               Foreground="{DynamicResource TextSecondary}"
-                                               TextTrimming="CharacterEllipsis" TextAlignment="Center"
-                                               Margin="8,0" VerticalAlignment="Center" />
-                                </Border>
+                                <!-- 热键框独占这一整行。上一版的「常显 / 自动」模式段已撤掉：
+                                     Windows 没有公开接口能判断前台是否游戏，成熟工具靠的是
+                                     图形 API 注入（RTSS / Discord / Steam），不适合这个轻量面板。 -->
+                                <Grid x:Name="HotkeyRow" Grid.Row="1" Margin="0,10,0,0">
+                                    <!-- MinWidth 不是装饰：这一行的宽度由「上面那排按钮」撑出来，
+                                         而按钮组在单屏时会少掉屏幕切换段（约 55 DIP），
+                                         框跟着缩到 108 DIP，写 "Ctrl+Alt+Shift+F12" 就被省略号截断。
+                                         给个下限，让按钮组反过来被这一行撑住。 -->
+                                    <Border x:Name="HotkeyBox" Height="28" MinWidth="150"
+                                            Background="{DynamicResource InputBg}"
+                                            BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1"
+                                            CornerRadius="6" Cursor="Hand" Focusable="True"
+                                            FocusVisualStyle="{x:Null}"
+                                            MouseLeftButtonDown="OnHotkeyBoxClick"
+                                            PreviewKeyDown="OnHotkeyKeyDown"
+                                            LostKeyboardFocus="OnHotkeyLostFocus"
+                                            ToolTip="{DynamicResource L.HotkeyTip}">
+                                        <TextBlock x:Name="TxtHotkey" Text="{DynamicResource L.HotkeyNone}" FontSize="12"
+                                                   Foreground="{DynamicResource TextSecondary}"
+                                                   TextTrimming="CharacterEllipsis" TextAlignment="Center"
+                                                   Margin="8,0" VerticalAlignment="Center" />
+                                    </Border>
+
+                                </Grid>
                             </Grid>
                         </Grid>
 
@@ -727,6 +733,16 @@
                         </StackPanel>
                     </Grid>
                 </Grid>
+            </Grid>
+
+            <!-- v1.2.0 改名浮层：窗口内嵌，圆角外侧透明，不走独立 Popup 窗口（避免四角黑块） -->
+            <Grid x:Name="NamePopupLayer" Grid.RowSpan="2" Visibility="Collapsed"
+                  Panel.ZIndex="60" Background="Transparent"
+                  PreviewMouseDown="OnNamePopupLayerDown">
+                <!-- 宿主只负责定位与尺寸（透明、无边框）；唯一的框画在挂进来的内容容器上，
+                     否则宿主 + 内容各画一层 1px 圆角边，贴在一起就是「双框」。 -->
+                <Border x:Name="NamePopupShell" Background="Transparent"
+                        HorizontalAlignment="Left" VerticalAlignment="Top" />
             </Grid>
         </Grid>
     </Border>

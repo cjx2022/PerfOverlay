@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay · 性能浮窗</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.3 MB &nbsp;|&nbsp; <b>版本</b> v1.0.2 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.4 MB &nbsp;|&nbsp; <b>版本</b> v1.2.0 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
 
-![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/screenshot.png)
+![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/screenshot.png)
 
 > 左：控制面板。右上：深色背景上的浮窗。右下：浅色背景上的浮窗。
 
@@ -35,17 +35,19 @@
 | GPU 利用率 | 关 | 整卡利用率，NVIDIA / AMD / Intel 通用 |
 | CT | 关 | CPU 温度，寄存器优先、ACPI 兜底 |
 | GT | 关 | GPU 温度，零驱动零权限 |
-| 时间 | 关 | 时:分，固定最右 |
+| 时间 | 关 | 时:分，可参与排序 |
 
 首次启动只开「帧数 FPS」与「1% Low」，其余关闭 —— 默认就是很短一条。未勾选的指标不打开计数器、不占句柄。
 
-- **外观**：主题 浅色 / 深色 / 跟随系统（即时生效）· 字号 小 / 中 / 大 · 文字色六种 · 描边 · 不透明度 30–100% · 刷新 0.25–2 s
+- **外观**：主题 浅色 / 深色 / 跟随系统（即时生效）· 字号 小 / 中 / 大 · 文字色六种 · 描边 · 不透明度 30–100% · 刷新 0.25–2 s · 横排 / 竖排
 - **语言**：中文 / English，底栏一键切换（即时生效，不用重启），首次启动跟随 Windows 界面语言
+- **显示项**：拖动排序（左列自上而下，再接右列）· 点击名称气泡改浮窗上的显示名，可一键恢复默认
 - **交互**：拖动换位置（会记住）· 双击开面板 · 右键菜单（面板 / 隐藏 / 退出）· 托盘双击开面板
-- **行为**：锁定位置 · 鼠标穿透 · 开机自启 · 显示托盘图标 · 复位到右上角
+- **行为**：锁定位置 · 鼠标穿透 · 开机自启 · 显示托盘图标 · 多显示器选择 · 复位到右上角
+- **变色**：温度 ≥ 80 °C、内存 / 显存 ≥ 90% 时该数字转红，回落自动复原
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.0.2/docs/console-dark.png" width="620" alt="深色主题的控制面板">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.0/docs/console-dark.png" width="620" alt="深色主题的控制面板">
 </p>
 
 ## 指标解释
@@ -60,26 +62,49 @@
 
 ## 已知限制
 
+- **不提供「进游戏自动隐藏 / 退出游戏自动显示」**：Windows 没有公开、可靠的「当前前台是否为游戏」判据。按进程名猜只能覆盖标准安装目录，按全屏猜分不清游戏与视频，窗口化游戏又会漏。既然做不到稳定，就不放这个开关。
 - **独占全屏不可见**：本程序非注入式，不挂钩游戏画面。独占全屏下 Windows 不合成叠加窗口，浮窗无法显示，改用无边框窗口 / 窗口化全屏。
 - **FT 是帧间隔，不是出屏延迟**：不含渲染排队、合成、扫描与面板响应，不能当输入延迟或端到端延迟用。
 - **反作弊 / 安全软件**可能拦截 ETW，帧数不可用。界面会直说「采集被拦截」，退出游戏后自动恢复，也可在面板点「恢复」重建。
 - **前台不提交画面时显示 `N/A`**：暂停、最小化、静态桌面属预期，不是采集失败。
 - **多显卡**取物理显存最大的一块，不做逐卡切换。
-- **只定位主显示器**，多屏拓展时浮窗不会跑到副屏。
+- **多显示器**可选跟随哪块屏；屏拔掉后回落到主屏。
 - **读 CT 需要管理员**：PawnIO 设备只授权 SYSTEM 与 Administrators。拒绝提权时 CT 显示 `--`，其它指标不受影响。
 - **ACPI 占位值**：主板给恒定读数时判为死值并自动切另一路；只有 ACPI 可读且读数不动时，CT 旁出现感叹号 —— 意思是「这个数不可信」，不是「没装驱动」。
 
 ## 下载与使用
 
-1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.0.2.exe`。
+1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.0.exe`。
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 
 配置在 `%APPDATA%\PerfOverlay\settings.json`，采集器释放到 `%LOCALAPPDATA%\PerfOverlay\bin\<版本>\`；程序目录下有 `tools\PresentMon.exe` 时优先用它。卸载删这两处和 exe 即可。
 
-**兼容性**　高 DPI 按 PerMonitorV2 感知，125% / 150% 下贴角与字号一致 · 多显示器按主显示器工作区定位，自动避开任务栏 · 免安装，不写系统目录、不装服务
+**兼容性**　高 DPI 按 PerMonitorV2 感知，125% / 150% 下贴角与字号一致 · 多显示器按所选屏的工作区定位，自动避开任务栏 · 免安装，不写系统目录、不装服务
 
 **权限**　帧数依赖 ETW 的 DXGI 事件。拒绝提权时程序照常运行，CPU / 内存 / 显存可用，帧数与 1% Low 显示 `N/A`，不会伪造数据。账号已在本地 **Performance Log Users** 组的可免提权采集。
+
+## 更新记录
+
+### v1.2.0（相对 v1.1.0）
+
+**新增**
+
+- 显示项拖动排序：十个指标自由排列，左列自上而下再接右列，松手即生效并记住；时间也可作为普通一项参与排序。
+- 显示项自定义名称：点名称气泡改名，实时同步到浮窗，可一键恢复默认。
+
+**优化**
+
+- 浮窗标签按可用宽度截断并加省略号，长名字不再挤压相邻项。
+- 设置面板显示项改为模块化布局，开关与名称同排，命中区域更大。
+
+**修复**
+
+- 浮窗右侧贴边位置偏内：右边距被重复扣减，现已按工作区正确贴边。
+
+**说明**
+
+- 不提供「进游戏自动隐藏」，原因见 [已知限制](#已知限制)。
 
 ## 开源组件
 

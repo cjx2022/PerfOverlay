@@ -132,6 +132,77 @@ namespace PerfOverlay.Services
             w("");
         }
 
+        /// <summary>
+        /// v1.2.0 新增三组设置的迁移与回环：
+        /// ItemOrder（拖动顺序）、NameXxx（自定义显示名）。
+        ///
+        /// 这三项都是**新增字段**：老配置里根本没有这几个键，而
+        /// DataContractJsonSerializer 走的是「不跑构造函数、不跑字段初始化器」这条路，
+        /// 缺失的键读回来一律是 null / false —— 顺序是空串、名字是 null，
+        /// 只要 OrderedKeys() / DisplayName() 里有一处没兜住，用户升级后浮窗就整块空掉。
+        /// 所以这里既验「老配置读进来仍是默认顺序」，也验「改过之后能原样往返」。
+        /// </summary>
+        private static void RunV12SettingsChecks(Action<string> w)
+        {
+            w("--- 设置迁移（v1.2.0：顺序 / 显示名）---");
+            int pass = 0, fail = 0;
+            Action<string, bool, string> check = (name, ok, detail) =>
+            {
+                if (ok) pass++; else fail++;
+                w(string.Format("  [{0}] {1}{2}", ok ? "通过" : "失败", name,
+                    string.IsNullOrEmpty(detail) ? "" : "：" + detail));
+            };
+
+            var ser = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(AppSettings));
+
+            Func<string, AppSettings> read = text =>
+            {
+                using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(text)))
+                    return (AppSettings)ser.ReadObject(ms);
+            };
+            Func<AppSettings, string> write = o =>
+            {
+                using (var ms = new MemoryStream())
+                {
+                    ser.WriteObject(ms, o);
+                    return Encoding.UTF8.GetString(ms.ToArray());
+                }
+            };
+
+            // 1) 老配置（一个键都没有）：顺序必须回落到内置 10 项、名字必须回落到默认名
+            var old = read("{\"ShowFps\":true}");
+            var oldKeys = old.OrderedKeys();
+            check("老配置 → 顺序仍有 10 项", oldKeys.Count == 10, string.Join(",", oldKeys.ToArray()));
+            check("老配置 → 显示名回落默认", old.DisplayName("fps") == "FPS" && old.DisplayName("low") == "low(1%)",
+                old.DisplayName("fps") + " / " + old.DisplayName("low"));
+
+            // 2) 脏数据：白名单外的键要丢掉、重复的要去重、缺的项要补到末尾
+            var dirty = read("{\"ItemOrder\":\" Foo,gt, ,gt,cpu\"}");
+            var dirtyKeys = dirty.OrderedKeys();
+            check("脏顺序 → 过滤+去重+补全", dirtyKeys.Count == 10
+                && dirtyKeys[0] == "gt" && dirtyKeys[1] == "cpu"
+                && dirtyKeys.IndexOf("foo") < 0,
+                string.Join(",", dirtyKeys.ToArray()));
+
+            // 3) 往返：改过的顺序与名字写盘再读回来必须一模一样
+            var o2 = new AppSettings();
+            o2.SetOrder(new[] { "clock", "gt", "fps" });
+            o2.SetDisplayName("gt", "显存温度");
+            string json = write(o2);
+            var back = read(json);
+            var backKeys = back.OrderedKeys();
+            check("顺序往返一致", backKeys[0] == "clock" && backKeys[1] == "gt" && backKeys[2] == "fps"
+                && backKeys.Count == 10, string.Join(",", backKeys.ToArray()));
+            check("显示名往返一致", back.DisplayName("gt") == "显存温度", back.DisplayName("gt"));
+
+            // 4) 清空自定义名要能回到默认（用户把输入框删空时的路径）
+            back.SetDisplayName("gt", "");
+            check("清空名字 → 回落默认", back.DisplayName("gt") == "GT", back.DisplayName("gt"));
+
+            w(string.Format("  v1.2.0 设置：通过 {0} 项，失败 {1} 项", pass, fail));
+            w("");
+        }
+
         private static void RunEtwKeepChecks(Action<string> w)
         {
             int pass = 0, fail = 0;
@@ -258,6 +329,7 @@ namespace PerfOverlay.Services
                 OnOff(cfg.ShowCpuTemp), OnOff(cfg.ShowGpuTemp), OnOff(cfg.ShowClock)));
             w("配置来源: " + (File.Exists(SettingsStore.FilePath) ? SettingsStore.FilePath : "无配置文件（首启默认值）"));
             RunSettingsMigrationChecks(w);
+            RunV12SettingsChecks(w);
             w(string.Format("界面主题: 设置={0}  实际生效={1}  系统偏好深色={2}",
                 string.IsNullOrEmpty(cfg.Theme) ? "(未设置)" : cfg.Theme,
                 ThemeManager.Effective,

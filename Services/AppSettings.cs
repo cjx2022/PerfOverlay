@@ -115,6 +115,150 @@ namespace PerfOverlay.Services
         /// </summary>
         [DataMember(Order = 21)] public string Hotkey = "";
 
+        // ---- v1.2.0：显示项顺序与自定义名称 ----
+        /// <summary>
+        /// 浮窗显示项的顺序，逗号分隔的 key 列表，如 "fps,low,cpu,mem"。
+        ///
+        /// 空串 = 用内置默认顺序（与 v1.1.0 完全一致），所以老配置升级后不会突然换排列。
+        /// 解析时按 MetricKeys 的白名单过滤，未知 key 直接丢掉；缺的项自动补到末尾 ——
+        /// 手改配置少写一项，不该让那一项从浮窗上消失。
+        /// </summary>
+        [DataMember(Order = 40)] public string ItemOrder = "";
+
+        // 浮窗上的自定义名称。空串 = 用内置默认名（FPS / low(1%) / CPU …）。
+        // 单独字段而不是 Dictionary：DataContractJsonSerializer 对字典的序列化是键值数组，
+        // 手改不直观，而且缺字段时的默认值也不好控。
+        [DataMember(Order = 41)] public string NameFps = "";
+        [DataMember(Order = 42)] public string NameLowFps = "";
+        [DataMember(Order = 43)] public string NameFrameTime = "";
+        [DataMember(Order = 44)] public string NameCpu = "";
+        [DataMember(Order = 45)] public string NameMemory = "";
+        [DataMember(Order = 46)] public string NameVram = "";
+        [DataMember(Order = 47)] public string NameGpu = "";
+        [DataMember(Order = 48)] public string NameCpuTemp = "";
+        [DataMember(Order = 49)] public string NameGpuTemp = "";
+        [DataMember(Order = 50)] public string NameClock = "";
+
+        /// <summary>显示项 key 的白名单与默认顺序（也是默认名称的索引）。</summary>
+        public static readonly string[] MetricKeys =
+        {
+            "fps", "low", "ft", "cpu", "mem", "vram", "gpu", "ct", "gt", "clock"
+        };
+
+        /// <summary>浮窗上的默认标签。时间块没有标签，给空串。</summary>
+        public static string DefaultMetricName(string key)
+        {
+            switch (key)
+            {
+                case "fps": return "FPS";
+                case "low": return "low(1%)";
+                case "ft": return "FT";
+                case "cpu": return "CPU";
+                case "mem": return "MEM";
+                case "vram": return "VRAM";
+                case "gpu": return "GPU";
+                case "ct": return "CT";
+                case "gt": return "GT";
+                default: return "";
+            }
+        }
+
+        /// <summary>按 ItemOrder 解析出的完整顺序（白名单过滤 + 缺项补末尾）。</summary>
+        public List<string> OrderedKeys()
+        {
+            var result = new List<string>();
+            if (!string.IsNullOrEmpty(ItemOrder))
+            {
+                string[] parts = ItemOrder.Split(',');
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string k = (parts[i] ?? "").Trim().ToLowerInvariant();
+                    if (k.Length == 0) continue;
+                    if (Array.IndexOf(MetricKeys, k) < 0) continue;
+                    if (result.Contains(k)) continue;
+                    result.Add(k);
+                }
+            }
+            for (int i = 0; i < MetricKeys.Length; i++)
+            {
+                if (!result.Contains(MetricKeys[i])) result.Add(MetricKeys[i]);
+            }
+            return result;
+        }
+
+        public void SetOrder(IList<string> keys)
+        {
+            if (keys == null || keys.Count == 0) { ItemOrder = ""; return; }
+            var clean = new List<string>();
+            for (int i = 0; i < keys.Count; i++)
+            {
+                string k = (keys[i] ?? "").Trim().ToLowerInvariant();
+                if (Array.IndexOf(MetricKeys, k) >= 0 && !clean.Contains(k)) clean.Add(k);
+            }
+            ItemOrder = string.Join(",", clean.ToArray());
+        }
+
+        /// <summary>取某项的浮窗显示名：自定义优先，空则回落默认名。</summary>
+        public string DisplayName(string key)
+        {
+            string v = null;
+            switch (key)
+            {
+                case "fps": v = NameFps; break;
+                case "low": v = NameLowFps; break;
+                case "ft": v = NameFrameTime; break;
+                case "cpu": v = NameCpu; break;
+                case "mem": v = NameMemory; break;
+                case "vram": v = NameVram; break;
+                case "gpu": v = NameGpu; break;
+                case "ct": v = NameCpuTemp; break;
+                case "gt": v = NameGpuTemp; break;
+                case "clock": v = NameClock; break;
+            }
+            if (string.IsNullOrEmpty(v)) return DefaultMetricName(key);
+            return v;
+        }
+
+        /// <summary>
+        /// 自定义名的原始值（未设置时为空串）。与 <see cref="DisplayName"/> 的区别是**不回落默认名** ——
+        /// 自检要先把用户的原值存下来、改完再放回去，拿到 "FPS" 这种回落值是还不回去的。
+        /// </summary>
+        public string RawName(string key)
+        {
+            switch (key)
+            {
+                case "fps": return NameFps ?? "";
+                case "low": return NameLowFps ?? "";
+                case "ft": return NameFrameTime ?? "";
+                case "cpu": return NameCpu ?? "";
+                case "mem": return NameMemory ?? "";
+                case "vram": return NameVram ?? "";
+                case "gpu": return NameGpu ?? "";
+                case "ct": return NameCpuTemp ?? "";
+                case "gt": return NameGpuTemp ?? "";
+                case "clock": return NameClock ?? "";
+                default: return "";
+            }
+        }
+
+        public void SetDisplayName(string key, string value)
+        {
+            string v = value == null ? "" : value.Trim();
+            switch (key)
+            {
+                case "fps": NameFps = v; break;
+                case "low": NameLowFps = v; break;
+                case "ft": NameFrameTime = v; break;
+                case "cpu": NameCpu = v; break;
+                case "mem": NameMemory = v; break;
+                case "vram": NameVram = v; break;
+                case "gpu": NameGpu = v; break;
+                case "ct": NameCpuTemp = v; break;
+                case "gt": NameGpuTemp = v; break;
+                case "clock": NameClock = v; break;
+            }
+        }
+
         /// <summary>可选文字颜色（控制面板上的色块）。</summary>
         public static readonly string[] ColorChoices =
         {
