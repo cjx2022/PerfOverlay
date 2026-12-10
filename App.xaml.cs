@@ -99,6 +99,15 @@ namespace PerfOverlay
             catch (Exception ex)
             {
                 LogError("OnStartup", ex);
+                // 探针崩了是「探针坏了」，不是「产品起不来」。给命令行一份可读的结论就够了，
+                // 弹窗只会让自动化流水线卡在一个没人点的 MessageBox 上。
+                if (IsWindowlessProbe(e.Args))
+                {
+                    try { Console.Error.WriteLine("PROBE CRASH: " + ex.Message); }
+                    catch (Exception) { }
+                    Shutdown(3);
+                    return;
+                }
                 try
                 {
                     MessageBox.Show(L10n.F("L.StartupFailed", ex.Message,

@@ -109,6 +109,13 @@ namespace PerfOverlay.Services
                 bool shaOk = UpdateChecker.ExtractSha256(body) == new string('a', 64);
                 sb.AppendLine("   摘要解析  = " + (shaOk ? "OK" : "FAIL"));
                 if (!shaOk) fails++;
+
+                // ---- 7. 空文件取长度必须返回 0，不能抛 ----
+                // 这正是「下载失败 → Download 删掉半截文件 → 探针读 FileInfo.Length 崩」的现场。
+                // 断言的是返回值本身，不是「看起来没崩」。
+                long emptyLen = SafeLength(Path.Combine(dir, "does-not-exist.bin"));
+                sb.AppendLine("   空路径长度 = " + (emptyLen == 0 ? "0 OK（不抛）" : "FAIL " + emptyLen));
+                if (emptyLen != 0) fails++;
             }
             catch (Exception ex)
             {
@@ -161,9 +168,11 @@ namespace PerfOverlay.Services
                 int last = -1;
                 bool ok = UpdateChecker.Download(r.AssetUrl, dest, r.AssetSize, r.Sha256, 60000,
                     delegate(int pct) { last = pct; }, out err);
-                var fi = new FileInfo(dest);
+                // 失败路径不能碰 FileInfo.Length：Download() 出错时会主动删掉半截文件，
+                // .NET Framework 下对不存在的文件读 Length 直接抛 FileNotFoundException，
+                // 探针的错就会冒充成产品启动崩（弹「性能浮窗启动失败」）。
                 sb.AppendLine("   下载     = " + (ok ? "OK" : "FAIL " + err)
-                              + "  实收 " + fi.Length + " B / 进度到 " + last + "%");
+                              + "  实收 " + SafeLength(dest) + " B / 进度到 " + last + "%");
                 if (!ok) fails++;
                 UpdateChecker.TryDeleteQuiet(dest);
             }
@@ -194,6 +203,21 @@ namespace PerfOverlay.Services
             string exe = UpdateChecker.CurrentExePath;
             sb.AppendLine("就地更新实跑");
             sb.AppendLine("   当前 exe = " + exe + (local ? "   （本地副本模式，不联网）" : ""));
+
+            // 防呆：这条探针会真的把「正在运行的自己」改名、用下载到的新文件占回原名。
+            // 注释里承诺「只在临时目录的副本上跑」，就得由代码保证 —— 否则谁在开发目录
+            // 或安装目录里敲一次，坏掉的是唯一能跑的那个 exe。
+            string tmpRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\') + "\\";
+            string exeDir = Path.GetFullPath(Path.GetDirectoryName(exe));
+            if (!(exeDir + "\\").StartsWith(tmpRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                sb.AppendLine("   [拒绝] 当前 exe 不在 %TEMP% 下，实跑会替换真实程序。");
+                sb.AppendLine("          先把 PerfOverlay.exe 复制到临时目录，再在副本上执行本命令。");
+                sb.AppendLine();
+                sb.AppendLine("SUMMARY: FAIL (1)");
+                Console.WriteLine(sb.ToString());
+                return 2;
+            }
 
             bool ok = true;
             string tmp = exe + ".new";
@@ -299,6 +323,20 @@ namespace PerfOverlay.Services
         {
             try { if (File.Exists(path)) File.Delete(path); }
             catch (Exception) { }
+        }
+
+        /// <summary>
+        /// 文件不存在时返回 0。.NET Framework 的 FileInfo.Length 对不存在的文件会抛
+        /// FileNotFoundException（.NET Core 起才改成返回 0），探针的失败路径必然踩到。
+        /// </summary>
+        private static long SafeLength(string path)
+        {
+            try
+            {
+                var fi = new FileInfo(path);
+                return fi.Exists ? fi.Length : 0;
+            }
+            catch (Exception) { return 0; }
         }
     }
 }
