@@ -363,13 +363,25 @@ namespace PerfOverlay.Services
         /// <summary>启动新 exe。带 --takeover：新进程要等旧进程释放单实例互斥体再继续。</summary>
         public static bool LaunchUpdated(string exePath, out string error)
         {
+            int pid;
+            return LaunchUpdated(exePath, out pid, out error);
+        }
+
+        /// <summary>同上，另带出新进程 pid（端到端探针要能杀掉自己拉起的那个实例）。</summary>
+        public static bool LaunchUpdated(string exePath, out int pid, out string error, string extraArgs = null)
+        {
+            pid = 0;
             error = "";
             try
             {
-                var psi = new System.Diagnostics.ProcessStartInfo(exePath, "--takeover");
+                // --takeover 必须带：新进程要等旧进程释放单实例互斥体。
+                // extraArgs 只有探针会用（加 --noelevate 避免自动提权弹 UAC 打断自动化）。
+                string args = "--takeover" + (string.IsNullOrEmpty(extraArgs) ? "" : " " + extraArgs);
+                var psi = new System.Diagnostics.ProcessStartInfo(exePath, args);
                 psi.UseShellExecute = true;
                 psi.WorkingDirectory = Path.GetDirectoryName(exePath);
-                System.Diagnostics.Process.Start(psi);
+                var p = System.Diagnostics.Process.Start(psi);
+                if (p != null) pid = p.Id;
                 return true;
             }
             catch (Exception ex)

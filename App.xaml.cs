@@ -198,6 +198,13 @@ namespace PerfOverlay
                 return;
             }
 
+            // ---- 就地更新实跑：在临时目录的副本上完成 下载→替换→重启（绝不碰开发目录的原件）----
+            if (HasArg(e.Args, "--update-apply-test"))
+            {
+                Shutdown(UpdateProbe.RunApply(HasArg(e.Args, "--local")));
+                return;
+            }
+
             // ---- 自检模式：只采样一次并写报告，不开任何窗口 ----
             if (HasArg(e.Args, "--selftest"))
             {
@@ -3826,6 +3833,7 @@ namespace PerfOverlay
                 || HasArg(args, "--replay")
                 || HasArg(args, "--update-probe")
                 || HasArg(args, "--update-download-test")
+                || HasArg(args, "--update-apply-test")
                 || HasArg(args, "--selftest")
                 || HasArg(args, "--measure")
                 || HasArg(args, "--measure-settings")

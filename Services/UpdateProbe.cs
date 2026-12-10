@@ -180,6 +180,92 @@ namespace PerfOverlay.Services
             return fails == 0 ? 0 : 2;
         }
 
+        /// <summary>
+        /// 端到端实跑一次：下载真实资产 → 替换「正在运行的自己」→ 启动新进程 → 本进程退出。
+        ///
+        /// 只在临时目录里的副本上跑（把 exe 复制过去再执行），绝不碰开发目录里的原件。
+        /// 新一代进程启动时会把上一代留下的 .old 清掉 —— 这条链路只有真跑才验得出来，
+        /// 临时目录里的 File.Move 不涉及「文件正被本进程映像占用」这个关键约束。
+        /// </summary>
+        public static int RunApply(bool local)
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            string exe = UpdateChecker.CurrentExePath;
+            sb.AppendLine("就地更新实跑");
+            sb.AppendLine("   当前 exe = " + exe + (local ? "   （本地副本模式，不联网）" : ""));
+
+            bool ok = true;
+            string tmp = exe + ".new";
+            string error = "";
+
+            if (local)
+            {
+                // 拿自身的副本当「新版本」。这里要验的不是网络，而是三条文件系统事实：
+                // 运行中的 exe 能否改名、新文件能否占回原名、新进程能否起来并清掉 .old。
+                try { File.Copy(exe, tmp, true); }
+                catch (Exception ex2) { error = ex2.Message; ok = false; }
+                sb.AppendLine("   预备     = " + (ok ? "OK  已复制自身为 .new" : "FAIL " + error));
+                if (!ok) fails++;
+            }
+            else
+            {
+                var r = UpdateChecker.Check(15000);
+                sb.AppendLine("   latest = " + r.Latest + " / current = " + r.Current
+                              + " / hasUpdate = " + r.HasUpdate);
+                if (r.Failed || r.AssetUrl == "")
+                {
+                    sb.AppendLine("   查询失败 = " + (r.Error == "" ? "没有 exe 资产地址" : r.Error));
+                    fails++;
+                    ok = false;
+                }
+                else
+                {
+                    ok = UpdateChecker.Download(r.AssetUrl, tmp, r.AssetSize, r.Sha256, 60000, null, out error);
+                    sb.AppendLine("   下载     = " + (ok ? "OK  " + r.AssetSize + " B" : "FAIL " + error));
+                    if (!ok) fails++;
+                }
+            }
+
+            if (ok)
+            {
+                string backup;
+                bool swapped = UpdateChecker.SwapExecutable(exe, tmp, out backup, out error);
+                sb.AppendLine("   替换     = " + (swapped
+                    ? "OK  旧文件 → " + Path.GetFileName(backup)
+                    : "FAIL " + error));
+                if (!swapped) fails++;
+                else
+                {
+                    int pid;
+                    bool launched = UpdateChecker.LaunchUpdated(exe, out pid, out error, local ? "--noelevate" : null);
+                    sb.AppendLine("   启动     = " + (launched
+                        ? "OK  pid=" + pid + "（本进程随后退出，由它清理 .old）"
+                        : "FAIL " + error));
+                    if (!launched)
+                    {
+                        UpdateChecker.Rollback(exe, backup);
+                        fails++;
+                    }
+                    else
+                    {
+                        sb.AppendLine("   待验证   = 新进程启动后 " + Path.GetFileName(backup) + " 应被删除");
+                    }
+                }
+            }
+
+            sb.AppendLine();
+            sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : "SUMMARY: FAIL (" + fails + ")");
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-update-apply.txt"),
+                    sb.ToString(), Encoding.UTF8);
+            }
+            catch (Exception) { }
+            Console.WriteLine(sb.ToString());
+            return fails == 0 ? 0 : 2;
+        }
+
         /// <summary>直接喂一段资产 JSON，验「只认 exe、跳过 msix 与 .exe.sha256」的挑选规则。</summary>
         private static string[] ParseAssetForProbe(string json)
         {
