@@ -10,7 +10,7 @@
         ShowActivated="False"
         Topmost="True"
         Width="448"
-        SizeToContent="Height"
+        SizeToContent="Manual"
         FontFamily="{StaticResource UiFont}"
         Foreground="{DynamicResource TextPrimary}"
         UseLayoutRounding="True"
@@ -18,8 +18,10 @@
 
     <!-- 不透明窗口而不是透明卡片：透明窗口上的 Effect / 半透明底会让文字丢 ClearType，
          而弹窗的全部价值就是「这几行字看得清」。边框自己画，圆角交给窗口以外的区域不存在
-         这个事实——直角边框，靠 1px 描边和留白取悦眼睛，不做假的圆角。 -->
-    <Border BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1" Padding="20,18,20,16">
+         这个事实——直角边框，靠 1px 描边和留白取悦眼睛，不做假的圆角。
+         整块面板可拖：无标题栏的窗口不给个抓手，用户想把它挪开就只能点掉。 -->
+    <Border x:Name="RootBorder" BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1"
+            Padding="20,18,20,18" MouseLeftButtonDown="OnDragWindow">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -45,7 +47,9 @@
                            Foreground="{DynamicResource TextPrimary}" />
                 <TextBlock x:Name="TxtFile" FontSize="12.5" Margin="0,8,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextPrimary}" />
-                <TextBlock x:Name="TxtTip" FontSize="11.5" Margin="0,8,0,0" TextWrapping="Wrap"
+                <TextBlock x:Name="TxtShortcut" FontSize="11.5" Margin="0,8,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextSecondary}" />
+                <TextBlock x:Name="TxtTip" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextSecondary}" />
             </StackPanel>
 

@@ -139,6 +139,9 @@
     <sys:String x:Key="L.UpdateDoneBody">Updated from v{0} to v{1}.</sys:String>
     <sys:String x:Key="L.UpdateDoneFile">Program file: {0}</sys:String>
     <sys:String x:Key="L.UpdateDoneTip">The file name now follows the version — old desktop or taskbar shortcuts must point to it again.</sys:String>
+    <sys:String x:Key="L.UpdateDoneFixed">Re-pointed {0} old shortcut(s) to the new file.</sys:String>
+    <sys:String x:Key="L.UpdateDoneFixNone">No old shortcut needed re-pointing.</sys:String>
+    <sys:String x:Key="L.UpdateDoneFixFail">{0} shortcut(s) could not be changed (usually the public desktop; needs admin).</sys:String>
     <sys:String x:Key="L.OpenFolder">Open folder</sys:String>
     <sys:String x:Key="L.Ok">OK</sys:String>
     <sys:String x:Key="L.UpdFailed">Update failed: {0}</sys:String>

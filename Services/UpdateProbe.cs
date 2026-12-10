@@ -423,6 +423,213 @@ namespace PerfOverlay.Services
             return fails == 0 ? 0 : 2;
         }
 
+        /// <summary>
+        /// 快捷方式重指探针：在临时目录里造三种 .lnk（指向旧文件 / 指向别的程序 / 同名但在别处），
+        /// 跑 RepointIn 后只看磁盘上读回来的 TargetPath —— 只该改第一种。
+        /// 走的是和产品完全相同的读写代码路径，只是目录换成临时目录，绝不动用户真实的桌面。
+        /// </summary>
+        public static int RunShortcut()
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            string root = Path.Combine(Path.GetTempPath(), "perfoverlay-lnk-probe");
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); }
+            catch (Exception) { }
+            string dir = Path.Combine(root, "app");
+            string other = Path.Combine(root, "other");
+            string links = Path.Combine(root, "links");
+            Directory.CreateDirectory(dir);
+            Directory.CreateDirectory(other);
+            Directory.CreateDirectory(links);
+
+            string oldExe = Path.Combine(dir, "PerfOverlay-1.2.0.exe");
+            string newExe = Path.Combine(dir, "PerfOverlay-1.2.1.exe");
+            string strayExe = Path.Combine(other, "PerfOverlay-1.2.0.exe");
+            string otherExe = Path.Combine(dir, "Notepad.exe");
+
+            sb.AppendLine("快捷方式重指探针（" + root + "）");
+
+            try
+            {
+                File.WriteAllBytes(oldExe, new byte[] { 0x4D, 0x5A });
+                File.WriteAllBytes(strayExe, new byte[] { 0x4D, 0x5A });
+                File.WriteAllBytes(newExe, new byte[] { 0x4D, 0x5A });
+                File.WriteAllBytes(otherExe, new byte[] { 0x4D, 0x5A });
+
+                string lnkOld = Path.Combine(links, "指向旧文件.lnk");
+                string lnkOther = Path.Combine(links, "指向别的程序.lnk");
+                string lnkStray = Path.Combine(links, "同名但别处.lnk");
+                if (!MakeLnk(lnkOld, oldExe) || !MakeLnk(lnkOther, otherExe) || !MakeLnk(lnkStray, strayExe))
+                {
+                    sb.AppendLine("   造样例   = FAIL（WScript.Shell 不可用）");
+                    Console.WriteLine(sb.ToString());
+                    return 2;
+                }
+
+                var rep = ShortcutFixer.RepointIn(new[] { links }, "PerfOverlay-1.2.0.exe", newExe);
+                sb.AppendLine("   统计     = " + rep.Summary());
+
+                string tOld = ReadLnk(lnkOld), tOther = ReadLnk(lnkOther), tStray = ReadLnk(lnkStray);
+                bool a = string.Equals(tOld, newExe, StringComparison.OrdinalIgnoreCase);
+                bool b = string.Equals(tOther, otherExe, StringComparison.OrdinalIgnoreCase);
+                bool c = string.Equals(tStray, strayExe, StringComparison.OrdinalIgnoreCase);
+
+                sb.AppendLine("   指向旧文件 = " + (a ? "已改为新文件 OK" : "未改 FAIL → " + tOld));
+                sb.AppendLine("   指向别处   = " + (b ? "未被动 OK" : "被误改 FAIL → " + tOther));
+                sb.AppendLine("   同名他目录 = " + (c ? "未被动 OK" : "被误改 FAIL → " + tStray));
+                if (!a) fails++;
+                if (!b) fails++;
+                if (!c) fails++;
+                if (rep.Changed != 1) { sb.AppendLine("   改动计数   = FAIL 期望 1"); fails++; }
+                if (rep.Failed != 0) { sb.AppendLine("   失败计数   = FAIL 期望 0"); fails++; }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("   异常: " + ex.Message);
+                fails++;
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch (Exception) { }
+            }
+
+            sb.AppendLine();
+            sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : "SUMMARY: FAIL (" + fails + ")");
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-shortcut-probe.txt"),
+                    sb.ToString(), Encoding.UTF8);
+            }
+            catch (Exception) { }
+            Console.WriteLine(sb.ToString());
+            return fails == 0 ? 0 : 2;
+        }
+
+        /// <summary>
+        /// 真实目录版：在用户桌面上造一个**明确命名**的测试快捷方式（指向临时目录里的假旧文件），
+        /// 跑产品同款 RepointInstalled（桌面 + 公共桌面 + 开始菜单 + 任务栏 pin），
+        /// 断言它被改到新文件、且扫描确实覆盖到了真实目录。finally 里删掉这一个 lnk，
+        /// 判据严格到「同目录 + 同旧名」，不可能碰到用户自己的快捷方式。
+        /// </summary>
+        public static int RunShortcutReal()
+        {
+            var sb = new StringBuilder();
+            int fails = 0;
+            string dir = Path.Combine(Path.GetTempPath(), "perfoverlay-lnk-real");
+            string deskLnk = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                "_PerfOverlay快捷方式测试.lnk");
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+            catch (Exception) { }
+            Directory.CreateDirectory(dir);
+
+            string oldExe = Path.Combine(dir, "PerfOverlay-1.2.0.exe");
+            string newExe = Path.Combine(dir, "PerfOverlay-1.2.1.exe");
+            File.WriteAllBytes(oldExe, new byte[] { 0x4D, 0x5A });
+            File.WriteAllBytes(newExe, new byte[] { 0x4D, 0x5A });
+
+            sb.AppendLine("快捷方式真实目录探针");
+            sb.AppendLine("   测试 lnk = " + deskLnk);
+            try
+            {
+                if (!MakeLnk(deskLnk, oldExe))
+                {
+                    sb.AppendLine("   造样例   = FAIL（写不了桌面）");
+                    fails++;
+                }
+                else
+                {
+                    sb.AppendLine("   造样例   = OK  已指向 " + Path.GetFileName(oldExe));
+                    var rep = ShortcutFixer.RepointInstalled("PerfOverlay-1.2.0.exe", newExe);
+                    sb.AppendLine("   统计     = " + rep.Summary()
+                                  + "   目录数=" + ShortcutFixer.StandardDirs().Count);
+
+                    string t = ReadLnk(deskLnk);
+                    bool a = string.Equals(t, newExe, StringComparison.OrdinalIgnoreCase);
+                    sb.AppendLine("   桌面 lnk = " + (a ? "已改为新文件 OK" : "未改 FAIL → " + t));
+                    if (!a) fails++;
+                    if (rep.Changed < 1) { sb.AppendLine("   改动计数 = FAIL 期望至少 1"); fails++; }
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("   异常: " + ex.Message);
+                fails++;
+            }
+            finally
+            {
+                try { if (File.Exists(deskLnk)) File.Delete(deskLnk); } catch (Exception) { }
+                try { Directory.Delete(dir, true); } catch (Exception) { }
+                sb.AppendLine("   已清理   = 测试 lnk 与临时目录已删除");
+            }
+
+            sb.AppendLine();
+            sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : "SUMMARY: FAIL (" + fails + ")");
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-shortcut-real.txt"),
+                    sb.ToString(), Encoding.UTF8);
+            }
+            catch (Exception) { }
+            Console.WriteLine(sb.ToString());
+            return fails == 0 ? 0 : 2;
+        }
+
+        /// <summary>
+        /// 造一个 .lnk（探针辅助）。给端到端测试用：先在自己桌面上放一个指向假旧文件的快捷方式，
+        /// 再真跑一次更新，看产品路径有没有把它改对。只在手动调试时用，不进产品流程。
+        /// </summary>
+        public static int MakeLnkProbe(string lnkPath, string target)
+        {
+            if (string.IsNullOrEmpty(lnkPath))
+            {
+                Console.WriteLine("用法：--lnk-make <lnk 路径> --to <目标 exe>");
+                return 2;
+            }
+            // 不给 --to 就是只读：验证重指之后 lnk 到底指向谁
+            if (string.IsNullOrEmpty(target))
+            {
+                Console.WriteLine(lnkPath + " -> " + ReadLnk(lnkPath));
+                return 0;
+            }
+            bool ok = MakeLnk(lnkPath, target);
+            Console.WriteLine((ok ? "OK  " : "FAIL ") + lnkPath + " -> " + target
+                              + (ok ? "   回读=" + ReadLnk(lnkPath) : ""));
+            return ok ? 0 : 2;
+        }
+
+        private static bool MakeLnk(string lnk, string target)
+        {
+            try
+            {
+                var t = Type.GetTypeFromProgID("WScript.Shell");
+                if (t == null) return false;
+                object shell = Activator.CreateInstance(t);
+                object sc = shell.GetType().InvokeMember("CreateShortcut",
+                    System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                sc.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.SetProperty,
+                    null, sc, new object[] { target });
+                sc.GetType().InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, sc, null);
+                return File.Exists(lnk);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static string ReadLnk(string lnk)
+        {
+            try
+            {
+                var t = Type.GetTypeFromProgID("WScript.Shell");
+                if (t == null) return "";
+                object shell = Activator.CreateInstance(t);
+                object sc = shell.GetType().InvokeMember("CreateShortcut",
+                    System.Reflection.BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+                return sc.GetType().InvokeMember("TargetPath",
+                    System.Reflection.BindingFlags.GetProperty, null, sc, null) as string ?? "";
+            }
+            catch (Exception) { return ""; }
+        }
+
         /// <summary>直接喂一段资产 JSON，验「只认 exe、跳过 msix 与 .exe.sha256」的挑选规则。</summary>
         private static string[] ParseAssetForProbe(string json)
         {

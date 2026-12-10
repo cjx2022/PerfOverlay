@@ -221,6 +221,20 @@ namespace PerfOverlay
                 return;
             }
 
+            // ---- 快捷方式重指探针：临时目录里造 lnk，验只改「指向旧文件」的那一个 ----
+            if (HasArg(e.Args, "--shortcut-probe"))
+            {
+                Shutdown(HasArg(e.Args, "--real") ? UpdateProbe.RunShortcutReal() : UpdateProbe.RunShortcut());
+                return;
+            }
+
+            // ---- 探针辅助：造一个 .lnk（仅端到端测试时手动用）----
+            if (HasArg(e.Args, "--lnk-make"))
+            {
+                Shutdown(UpdateProbe.MakeLnkProbe(ArgValue(e.Args, "--lnk-make"), ArgValue(e.Args, "--to")));
+                return;
+            }
+
             // ---- 自检模式：只采样一次并写报告，不开任何窗口 ----
             if (HasArg(e.Args, "--selftest"))
             {
@@ -277,6 +291,13 @@ namespace PerfOverlay
                 try { fails = Services.ThemeProbe.Run(); }
                 catch (Exception ex) { LogError("ThemeProbe", ex); fails = 2; }
                 Shutdown(fails);
+                return;
+            }
+
+            // ---- 更新成功弹窗的几何探针：按钮下沿有没有被窗口切掉，只看数值 ----
+            if (HasArg(e.Args, "--updated-geom"))
+            {
+                RunUpdatedProbe();
                 return;
             }
 
@@ -677,11 +698,28 @@ namespace PerfOverlay
             {
                 string from = ArgValue(e.Args, "--from");
                 string renamed = ArgValue(e.Args, "--renamed");
+
+                // 文件名换了，桌面/开始菜单/任务栏上的旧快捷方式就指向一个不存在的文件。
+                // 只改目标恰好是「本目录 + 旧文件名」的那些，改不了（要管理员）只计数不阻断。
+                string fixedCount = "";
+                if (!string.IsNullOrEmpty(renamed)
+                    && !string.Equals(renamed, System.IO.Path.GetFileName(UpdateChecker.CurrentExePath),
+                                      StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var rep = ShortcutFixer.RepointInstalled(renamed, UpdateChecker.CurrentExePath);
+                        LogInfo("Shortcut", "更新后重指快捷方式：" + rep.Summary());
+                        fixedCount = rep.Changed + "/" + rep.Failed;
+                    }
+                    catch (Exception ex) { LogError("Shortcut", ex); }
+                }
+
                 LogInfo("Updated", "已更新到 v" + updatedTo
                                    + (string.IsNullOrEmpty(from) ? "" : "（原 v" + from + "）")
                                    + (string.IsNullOrEmpty(renamed) ? "" : "，旧文件名 " + renamed)
                                    + "，弹更新成功弹窗");
-                Views.UpdateDoneWindow.ShowDone(from, updatedTo, renamed);
+                Views.UpdateDoneWindow.ShowDone(from, updatedTo, renamed, fixedCount);
             }
             // 采集初始化里有三件慢事：Gpu.Initialize（PDH 建查询）、ClearResidualSessions
             // （枚举并删除残留 ETW 会话，内部还要停 200ms 给内核回收）、Frames.Start（起 PresentMon 子进程）。
@@ -3258,6 +3296,46 @@ namespace PerfOverlay
         /// 几何实测（按钮间距 / 是否压宽 / 文字是否越界）与状态写文件。
         /// 检查本身最多 8 秒，给 11 秒余量。
         /// </summary>
+        /// <summary>
+        /// 更新成功弹窗的几何探针：不可见地开一次，量出「面板自然高度 / 窗口高度 / 按钮下沿距窗口底」。
+        /// 这几条必须数值化 —— 上一版按钮被切掉 6 像素，光看截图说「还行」就漏了。
+        /// </summary>
+        private void RunUpdatedProbe()
+        {
+            string report;
+            try
+            {
+                var w = Views.UpdateDoneWindow.ForProbe("1.2.0", "1.2.1", "PerfOverlay-1.2.0.exe");
+                w.ShowActivated = false;
+                w.Opacity = 0;
+                w.Left = -20000;
+                w.Top = -20000;
+                w.Show();
+                w.UpdateLayout();
+
+                report = w.GeometryReport();
+                bool bad = report.IndexOf("CROPPED", StringComparison.Ordinal) >= 0
+                        || report.IndexOf("OVERFLOW", StringComparison.Ordinal) >= 0
+                        || report.IndexOf("FAILED", StringComparison.Ordinal) >= 0;
+                report += bad ? "SUMMARY: FAIL" : "SUMMARY: ALL PASS";
+
+                w.Close();
+                try
+                {
+                    File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-updated.txt"),
+                        report, Encoding.UTF8);
+                }
+                catch (Exception) { }
+                Console.WriteLine(report);
+                Shutdown(bad ? 2 : 0);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("GEOMETRY FAILED: " + ex.Message);
+                Shutdown(2);
+            }
+        }
+
         private void RunAboutProbe(int holdSeconds)
         {
             var w = new AboutWindow { ShowActivated = false, Opacity = 0 };
@@ -3877,6 +3955,8 @@ namespace PerfOverlay
                 || HasArg(args, "--update-download-test")
                 || HasArg(args, "--update-apply-test")
                 || HasArg(args, "--repoint-probe")
+                || HasArg(args, "--updated-geom")
+                || HasArg(args, "--shortcut-probe")
                 || HasArg(args, "--selftest")
                 || HasArg(args, "--measure")
                 || HasArg(args, "--measure-settings")

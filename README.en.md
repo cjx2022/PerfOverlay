@@ -114,8 +114,8 @@ Version-number-only release: identical to v1.2.0 in behaviour. It exists so a re
 - The download is checked against the asset size and the sha256 published in the release notes; anything that fails is deleted immediately.
 - Store (MSIX) builds and folders that are not writable skip the in-place swap, open the download page, and say why.
 - The exe name follows the version: installing `PerfOverlay-1.2.0.exe` and updating to 1.2.1 leaves `PerfOverlay-1.2.1.exe` on disk. The old file is renamed `.old` and removed on the next start.
-- Because the name changes, old desktop or taskbar shortcuts must be re-pointed; the startup entry follows the new path automatically.
-- A "Update complete" window appears after a successful update, naming both versions and the new file name, with an "Open folder" button.
+- Because the name changes, old shortcuts on the desktop, public desktop, Start menu and taskbar are re-pointed to the new file automatically (only those whose target is exactly "this program's folder + the old file name"); entries in public locations need admin and are reported by count. The startup entry follows the new path too.
+- An "Update complete" window appears after a successful update, naming both versions, the new file name and how many shortcuts were re-pointed, with an "Open folder" button. It can be dragged and must be dismissed manually.
 
 ## Third-party components
 

@@ -139,6 +139,9 @@
     <sys:String x:Key="L.UpdateDoneBody">已从 v{0} 更新到 v{1}。</sys:String>
     <sys:String x:Key="L.UpdateDoneFile">程序文件：{0}</sys:String>
     <sys:String x:Key="L.UpdateDoneTip">文件名已随版本更新，桌面或任务栏的旧快捷方式需重新指向它。</sys:String>
+    <sys:String x:Key="L.UpdateDoneFixed">已自动把 {0} 个旧快捷方式改为指向新文件。</sys:String>
+    <sys:String x:Key="L.UpdateDoneFixNone">没有找到需要改的旧快捷方式。</sys:String>
+    <sys:String x:Key="L.UpdateDoneFixFail">另有 {0} 个快捷方式改不了（多为公共桌面，需要管理员权限）。</sys:String>
     <sys:String x:Key="L.OpenFolder">打开所在文件夹</sys:String>
     <sys:String x:Key="L.Ok">好的</sys:String>
     <sys:String x:Key="L.UpdFailed">更新失败：{0}</sys:String>
