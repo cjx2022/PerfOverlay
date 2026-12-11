@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay · 性能浮窗</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.4 MB &nbsp;|&nbsp; <b>版本</b> v1.2.1 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.4 MB &nbsp;|&nbsp; <b>版本</b> v1.2.2 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
 
-![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/screenshot.png)
+![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/screenshot.png)
 
 > 左：控制面板。右上：深色背景上的浮窗。右下：浅色背景上的浮窗。
 
@@ -47,7 +47,7 @@
 - **变色**：温度 ≥ 80 °C、内存 / 显存 ≥ 90% 时该数字转红，回落自动复原
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/console-dark.png" width="620" alt="深色主题的控制面板">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/console-dark.png" width="620" alt="深色主题的控制面板">
 </p>
 
 ## 指标解释
@@ -86,6 +86,13 @@
 **权限**　帧数依赖 ETW 的 DXGI 事件。拒绝提权时程序照常运行，CPU / 内存 / 显存可用，帧数与 1% Low 显示 `N/A`，不会伪造数据。账号已在本地 **Performance Log Users** 组的可免提权采集。
 
 ## 更新记录
+
+### v1.2.2（相对 v1.2.1）
+
+**修复**
+
+- 长时间运行后打开设置面板卡死：托盘图标按 DPI 缩放时每轮新建的图标句柄没有释放，累积到系统上限后面板就打不开了。现已正确释放。
+- 新增每 60 秒一次的句柄体检（记录到 `%TEMP%\perfoverlay-handles.log`），便于以后定位同类问题。
 
 ### v1.2.1（相对 v1.2.0）
 

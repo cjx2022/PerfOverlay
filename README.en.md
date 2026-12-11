@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.1 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.2 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
 
-![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/screenshot.png)
+![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/screenshot.png)
 
 > Left: control panel. Top right: overlay on a dark background. Bottom right: overlay on a light background.
 
@@ -47,7 +47,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 - **Color shift**: temperature ≥ 80 °C and memory / VRAM ≥ 90% turn the number red, and it reverts when the reading comes back down
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.1/docs/console-dark.png" width="620" alt="Control panel, dark theme">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/console-dark.png" width="620" alt="Control panel, dark theme">
 </p>
 
 ## How the numbers are computed
@@ -86,6 +86,13 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
 
 ## Changelog
+
+### v1.2.2 (vs v1.2.1)
+
+**Fixed**
+
+- Settings panel freezing after long runs: each DPI-scaled tray-icon refresh leaked one icon handle; once the per-process limit was reached the panel could no longer open. Old handles are now released.
+- Added a handle health check every 60 seconds (logged to `%TEMP%\perfoverlay-handles.log`) to make similar leaks easy to diagnose.
 
 ### v1.2.1 (vs v1.2.0)
 

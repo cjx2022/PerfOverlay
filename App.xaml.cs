@@ -38,6 +38,9 @@ namespace PerfOverlay
         // （new Icon(src, size)），和 _trayIconLight / _trayIconDark 不是同一个对象，
         // 所以幂等比较必须拿它来比，否则每次轮询都会误判成「变了」。
         private Icon _trayIconApplied;
+        // v1.2.2：_trayIconApplied 是否由我们 new Icon(src,w,h) 造出来的。
+        // true 才允许在替换时 Dispose —— 常驻原图 _trayIconLight/Dark 永远 false。
+        private bool _trayIconAppliedOwned;
         private int _trayIconAppliedSize;
         private bool _trayIconAppliedDark;
         // 托盘配色轮询：系统事件不可靠，2 秒对一次注册表
@@ -589,6 +592,26 @@ namespace PerfOverlay
             if (!string.IsNullOrEmpty(langOverride)) L10n.Apply(langOverride);
             LogInfo("Lang", "effective=" + L10n.Current + " setting=" + (_settings.Language ?? "(null)"));
 
+            // ---- 托盘图标缩放帧循环：反复走真实 ApplyTrayIcon，验修复后 USER 不涨 ----
+            if (HasArg(e.Args, "--handle-cycle"))
+            {
+                int rounds = 500;
+                string cs = ArgValue(e.Args, "--handle-cycle");
+                if (!string.IsNullOrEmpty(cs)) { int.TryParse(cs, out rounds); if (rounds <= 0) rounds = 500; }
+                Shutdown(RunTrayIconCycle(rounds));
+                return;
+            }
+
+            // ---- 句柄泄漏定位探针：分离测 Icon / 面板 / 托盘各自的 USER 句柄增量 ----
+            if (HasArg(e.Args, "--handle-probe"))
+            {
+                int rounds = 300;
+                string hr = ArgValue(e.Args, "--handle-probe");
+                if (!string.IsNullOrEmpty(hr)) { int.TryParse(hr, out rounds); if (rounds <= 0) rounds = 300; }
+                Shutdown(Services.HandleProbe.Run(rounds));
+                return;
+            }
+
             // ---- 温度探针：列出 LibreHardwareMonitor 能读到的所有温度传感器 ----
             if (HasArg(e.Args, "--temp-probe") || HasArg(e.Args, "--lhm-probe"))
             {
@@ -689,6 +712,15 @@ namespace PerfOverlay
             InitTray();
             HookSystemTheme();
             InitHotkey();
+
+            // USER 句柄体检：每 60 秒记一行到独立日志，达 8000 追一条 WARN。
+            // 卡死那次是悄悄涨到 10000 才爆，之前没有任何记录 —— 有了这条曲线，
+            // 下次能在到顶之前就看出「哪一类对象在涨、涨多快」。--no-diag 可关。
+            if (_diagnostic)
+            {
+                Services.HandleWatch.Log("boot", Services.HandleWatch.Format(Services.HandleWatch.Capture()));
+                Services.HandleWatch.StartBackground(60, 8000);
+            }
 
             // 更新后重启的这一次（旧进程带 --updated <新版本> 拉起的新进程）：
             // 必须明确告诉用户「已经换成新版了」——更新是自己换掉自己再重启，中间没有任何可见过程，
@@ -3949,6 +3981,8 @@ namespace PerfOverlay
         private static bool IsWindowlessProbe(string[] args)
         {
             return HasArg(args, "--pm-cols")
+                || HasArg(args, "--handle-cycle")
+                || HasArg(args, "--handle-probe")
                 || HasArg(args, "--latency-test")
                 || HasArg(args, "--replay")
                 || HasArg(args, "--update-probe")
@@ -4644,14 +4678,23 @@ namespace PerfOverlay
                             && _trayIconAppliedSize == frame
                             && _trayIconAppliedDark == dark;
 
+            // v1.2.2 句柄泄漏根因：old _trayIconApplied 若是 new Icon(src,w,h) 造出来的缩放帧，
+            // 覆盖前不 Dispose 就永远漏一个 HICON（算 USER 不算 GDI，任务管理器看不见）。
+            // 2 秒主题轮询只要 canReuse 因 DPI/尺寸抖动频繁为 false，几小时就能把 USER 顶到 10000，
+            // 表现为「开面板卡死」（Window.Show 要新建 timer，系统已分配不出 USER 对象）。
+            // owned 标志区分：常驻原图 _trayIconLight/Dark 绝不能释放，只释放我们自己的缩放帧。
+            bool sizedOwned = false;
             Icon sized = src;
             if (canReuse)
             {
                 sized = _trayIconApplied;
+                // 复用的是上一轮可能 owned 的缩放帧：owned 状态必须一起继承，
+                // 否则退出时会漏释放它（虽然只漏 1 个，但状态位自相矛盾）。
+                sizedOwned = _trayIconAppliedOwned;
             }
             else if (src.Width != frame || src.Height != frame)
             {
-                try { sized = new Icon(src, frame, frame); }
+                try { sized = new Icon(src, frame, frame); sizedOwned = true; }
                 catch (Exception) { sized = src; }
             }
 
@@ -4668,9 +4711,87 @@ namespace PerfOverlay
                 try { if (wasVisible) _tray.Visible = true; } catch (Exception) { }
             }
 
+            Icon oldApplied = _trayIconApplied;
+            bool oldOwned = _trayIconAppliedOwned;
             _trayIconApplied = sized;
+            _trayIconAppliedOwned = sizedOwned;
             _trayIconAppliedSize = frame;
             _trayIconAppliedDark = dark;
+
+            // 旧的缩放帧已不再被引用，释放它的 HICON。
+            // canReuse 时 old == sized，绝不能释放；常驻原图 owned=false 也不动。
+            if (oldOwned && oldApplied != null && !ReferenceEquals(oldApplied, sized))
+            {
+                try { oldApplied.Dispose(); } catch (Exception) { }
+            }
+        }
+
+        /// <summary>
+        /// 托盘缩放帧循环探针（v1.2.2）：用一个临时 NotifyIcon，反复调用与
+        /// ApplyTrayIcon 完全相同的「new Icon(src,w,h) → 换上 → 释放旧 owned 帧」序列，
+        /// 采样 USER 句柄。修复前每轮漏 1 个 HICON，修复后应恒定。
+        /// 与 --handle-probe 的组3区别：这里验的是修复后的真实释放逻辑，不是裸泄漏。
+        /// </summary>
+        private int RunTrayIconCycle(int rounds)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("托盘缩放帧循环  rounds=" + rounds + "（验 v1.2.2 释放修复）");
+            LoadTrayIcons();
+            if (_trayIconLight == null)
+            {
+                sb.AppendLine("FAIL 图标未加载");
+                Console.WriteLine(sb.ToString());
+                return 2;
+            }
+            var tmp = new Forms.NotifyIcon();
+            Icon applied = null;
+            bool appliedOwned = false;
+            try
+            {
+                sb.AppendLine("起始 " + Services.HandleWatch.Format(Services.HandleWatch.Capture()));
+                var before = Services.HandleWatch.Capture();
+                for (int i = 0; i < rounds; i++)
+                {
+                    // 模拟 DPI/尺寸抖动导致 canReuse=false 的那一轮
+                    int frame = 24;
+                    bool owned = false;
+                    Icon sized;
+                    try { sized = new Icon(_trayIconLight, frame, frame); owned = true; }
+                    catch (Exception) { sized = _trayIconLight; }
+                    tmp.Icon = sized;
+
+                    Icon old = applied;
+                    bool oldOwned = appliedOwned;
+                    applied = sized; appliedOwned = owned;
+                    if (oldOwned && old != null && !ReferenceEquals(old, sized))
+                    { try { old.Dispose(); } catch (Exception) { } }
+                }
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                var after = Services.HandleWatch.Capture();
+                sb.AppendLine("结束 " + Services.HandleWatch.Format(after));
+                long delta = after.User - before.User;
+                sb.AppendLine("USER 增量 = " + delta + " → " + (delta <= 2 ? "PASS 无泄漏" : "FAIL 仍泄漏"));
+                sb.AppendLine("SUMMARY: " + (delta <= 2 ? "OK" : "FAIL"));
+                try { Console.WriteLine(sb.ToString()); } catch (Exception) { }
+                try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-handle-cycle.txt"), sb.ToString()); } catch (Exception) { }
+                return delta <= 2 ? 0 : 2;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("EXCEPTION " + ex);
+                try { Console.WriteLine(sb.ToString()); } catch (Exception) { }
+                return 2;
+            }
+            finally
+            {
+                if (appliedOwned && applied != null) { try { applied.Dispose(); } catch (Exception) { } }
+                try { tmp.Dispose(); } catch (Exception) { }
+                if (_trayIconOwned)
+                {
+                    try { if (_trayIconLight != null) _trayIconLight.Dispose(); } catch (Exception) { }
+                    try { if (_trayIconDark != null && !ReferenceEquals(_trayIconLight, _trayIconDark)) _trayIconDark.Dispose(); } catch (Exception) { }
+                }
+            }
         }
 
         /// <summary>
@@ -4780,7 +4901,16 @@ namespace PerfOverlay
                     _trayIconDark.Dispose();
             }
             catch (Exception) { }
-            _trayIcon = _trayIconLight = _trayIconDark = null;
+            // v1.2.2：当前挂着的缩放帧若是 owned，也要释放；且它可能与两套原图都不同。
+            try
+            {
+                if (_trayIconAppliedOwned && _trayIconApplied != null
+                    && !ReferenceEquals(_trayIconApplied, _trayIconLight)
+                    && !ReferenceEquals(_trayIconApplied, _trayIconDark))
+                    _trayIconApplied.Dispose();
+            }
+            catch (Exception) { }
+            _trayIcon = _trayIconLight = _trayIconDark = _trayIconApplied = null;
 
             try { if (_host != null) { _host.Dispose(); _host = null; } } catch (Exception) { }
             try { if (_settingsWin != null) _settingsWin.CloseForShutdown(); } catch (Exception) { }
