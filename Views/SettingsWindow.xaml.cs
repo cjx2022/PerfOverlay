@@ -289,7 +289,10 @@ namespace PerfOverlay.Views
             if (_modulesReady) return;
             _modulesReady = true;
 
-            // key → 单元。带 ⓘ 的 FT、带感叹号的 CT 是 StackPanel，整块搬走。
+            // key → 单元。带 ⓘ 的 FT 仍是 StackPanel，整块搬走。
+            // CT 不再整块搬：它原来是「开关 + 感叹号」的横向 StackPanel，感叹号被挤在
+            // 名称右边，正好落在气泡底下（改成固定宽靠左之后就被压住了）。现在只搬开关，
+            // 感叹号单独挂到气泡右侧，见下面的 isCt 分支。
             var units = new System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement>();
             units["fps"] = ChkFps;
             units["low"] = ChkLow;
@@ -298,9 +301,14 @@ namespace PerfOverlay.Views
             units["mem"] = ChkMem;
             units["vram"] = ChkVram;
             units["gpu"] = ChkGpu;
-            units["ct"] = ChkCpuTemp.Parent as System.Windows.FrameworkElement;
+            units["ct"] = ChkCpuTemp;
             units["gt"] = ChkGpuTemp;
             units["clock"] = ChkClock;
+
+            // 感叹号要被单独安置，先把它从池子里那个 StackPanel 上摘下来 ——
+            // 一个元素只能有一个父级，留在原处就没法加进模块的 Grid。
+            var warnHost = BtnTempWarn.Parent as System.Windows.Controls.Panel;
+            if (warnHost != null) warnHost.Children.Remove(BtnTempWarn);
 
             // 一个元素只能有一个父级：先从池子里摘下来。
             foreach (var kv in units)
@@ -320,7 +328,16 @@ namespace PerfOverlay.Views
                 unit.VerticalAlignment = VerticalAlignment.Center;
 
                 // 两列：开关 + 气泡。手柄那一列已经删掉，省出来的宽度给开关。
-                var grid = new System.Windows.Controls.Grid { Margin = new Thickness(0, 0, 7, 10), Tag = key };
+                //
+                // CT 行要多装一枚感叹号（气泡右侧、它的 ToolTip 能点开修复引导），
+                // 所以这一行把 grid 的右外边距从 7 收到 0、气泡列从 60 加到 67。
+                // 一加一减，气泡左沿的坐标与其他九行完全相同 —— 气泡列仍然是一条竖线。
+                bool isCt = key == "ct";
+                var grid = new System.Windows.Controls.Grid
+                {
+                    Margin = isCt ? new Thickness(0, 0, 0, 10) : new Thickness(0, 0, 7, 10),
+                    Tag = key
+                };
                 grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 // 气泡列宽 60：气泡不再"贴右拉伸"，而是固定宽度 + 左对齐。
                 //
@@ -329,9 +346,9 @@ namespace PerfOverlay.Views
                 // （上一版试过 64）只让左沿内缩、右沿不动，反而更贴右边。
                 //
                 // 现在：气泡宽 48 固定、靠左，左沿跟着 star 列一起左移 6 DIP（更靠近名称），
-                // 右沿同时左移 12 DIP（离右侧选项更远）。列宽 70 是量化边界内能取的最大值：
+                // 右沿同时左移 12 DIP（离右侧选项更远）。列宽 60 是量化边界内能取的最大值：
                 // 再宽，英文的 "GPU temp" 就会被气泡压住（实测该行余量只有 10 DIP，双语都要留够）。
-                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(60) });
+                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(isCt ? 67 : 60) });
 
                 System.Windows.Controls.Grid.SetColumn(unit, 0);
                 grid.Children.Add(unit);
@@ -375,6 +392,22 @@ namespace PerfOverlay.Views
                 System.Windows.Controls.Grid.SetColumn(bubble, 1);
                 grid.Children.Add(bubble);
 
+                // 感叹号：气泡右侧、贴模块右端，与气泡之间留约 11 DIP。
+                // 它原来挤在「CPU 温度」文字右边，气泡一靠左就被压住了；
+                // 放到这里既不挡字，也不会被误读成属于右边那一列。
+                //
+                // 右侧那 -6 的负外边距是有意的：CT 在右列最右，模块右沿外面就是卡片
+                // 14 DIP 的内边距，借用其中 6 DIP 把感叹号推得离气泡远一点，间隙才不像
+                // 贴在胶囊上。左列那五行不受影响（它们没有感叹号）。
+                if (isCt)
+                {
+                    BtnTempWarn.HorizontalAlignment = HorizontalAlignment.Right;
+                    BtnTempWarn.VerticalAlignment = VerticalAlignment.Center;
+                    BtnTempWarn.Margin = new Thickness(0, 0, -6, 0);
+                    System.Windows.Controls.Grid.SetColumn(BtnTempWarn, 1);
+                    grid.Children.Add(BtnTempWarn);
+                }
+
                 _modules[key] = grid;
                 _bubbles[key] = bubble;
                 _bubbleLabels[key] = label;
@@ -389,6 +422,8 @@ namespace PerfOverlay.Views
                     if (_dragging) return;
                     var src = e.OriginalSource as System.Windows.DependencyObject;
                     if (IsOnSwitchTrack(src)) return;
+                    // 感叹号是按钮：点它是「看原因 / 去修复」，不该顺手把这行拖起来。
+                    if (IsInside(src, BtnTempWarn)) return;
                     _dragKey = key;
                     _dragSource = src;
                     _dragCheckbox = FindAncestor<System.Windows.Controls.CheckBox>(src);
@@ -1382,6 +1417,18 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
+        /// 诊断用：把温度感叹号强制点亮。真实状态是 Collapsed（本机装过驱动）时，
+        /// 想看它和气泡的间距只能这么做 —— 出图与几何断言都靠它。
+        /// </summary>
+        public void ForceTempWarn()
+        {
+            if (BtnTempWarn == null) return;
+            BtnTempWarn.ToolTip = L10n.T("L.TempNeedDriver");
+            BtnTempWarn.Visibility = Visibility.Visible;
+            UpdateLayout();
+        }
+
+        /// <summary>
         /// 诊断用：显示项目卡里的十个开关，顺序 = 面板上实际从左上到右下的顺序
         /// （v1.2.0 起可以拖动排序，写死下标等于把断言焊在默认布局上）。
         /// </summary>
@@ -1999,10 +2046,12 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
-        /// 温度项的感叹号只在「确实卡住了、而且用户能动手解决」时出现：
-        ///   not_installed → 该装组件
-        ///   no_access     → 装好了但缺管理员
-        /// 其它状态（读得到、架构不支持、装了也读不到）都不打扰 —— 原因写在浮窗 tooltip 里。
+        /// 温度项的感叹号只在「组件确实没装」时出现 —— 那才是用户需要动手装东西的状态。
+        ///
+        /// no_access（装好了、但当前进程不是管理员）不再挂感叹号：组件已经在了，
+        /// 用户装过一次就不该继续被提醒，而且面板底部「帧数、1% Low 与 CPU 温度需要
+        /// 管理员权限」那句已经说清楚了，再挂一枚等于重复报警。
+        /// 其它状态（读得到、架构不支持、装了也读不到）一律不打扰 —— 原因写在浮窗 tooltip 里。
         /// </summary>
         private void RefreshTempUi()
         {
@@ -2014,16 +2063,10 @@ namespace PerfOverlay.Views
                 return;
             }
 
-            string state = _host.CpuTempState;
-            if (state == "not_installed")
+            if (_host.CpuTempState == "not_installed")
             {
                 BtnTempWarn.Visibility = Visibility.Visible;
                 BtnTempWarn.ToolTip = L10n.T("L.TempNeedDriver");
-            }
-            else if (state == "no_access")
-            {
-                BtnTempWarn.Visibility = Visibility.Visible;
-                BtnTempWarn.ToolTip = L10n.T("L.TempNeedAdmin");
             }
             else
             {

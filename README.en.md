@@ -98,11 +98,13 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Changed**
 
 - Bubbles moved next to their own metric name: they used to stretch to the right edge, leaving only 7 DIP to the next column's switch, so a bubble read like a label for the wrong row. They now have a fixed width and sit left-aligned — closer to their own name, 12 DIP further from the next column.
+- The CPU-temperature warning dot moved to the right of the bubble (11 DIP gap): it used to share the switch cell with the label and got covered once the bubble moved left.
+- The dot no longer appears once the temperature driver is installed — it only flags a missing component; "installed but not elevated" is covered by the note at the bottom of the panel.
 
 **Other**
 
 - The theme check now asserts the bubble and position-segment background/text colours in both directions (light→dark and dark→light).
-- The layout check now measures both the name-to-bubble gap and the bubble's distance to the module's right edge, in Chinese and English.
+- The layout check now measures both the name-to-bubble gap and the bubble's distance to the module's right edge, in Chinese and English; the temperature dot is lit up and measured separately.
 
 ### v1.2.2 (vs v1.2.1)
 

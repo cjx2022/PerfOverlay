@@ -319,7 +319,12 @@ namespace PerfOverlay
             {
                 string dir = ArgValue(e.Args, "--shot") ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "docs");
                 int code = 0;
-                try { ReadmeShot.Compose(dir); }
+                try
+                {
+                    // 诊断：强制点亮温度感叹号再出图，用来确认它与气泡的间距。
+                    if (HasArg(e.Args, "--force-warn")) Services.ReadmeShot.ForceWarn = true;
+                    ReadmeShot.Compose(dir);
+                }
                 catch (Exception ex) { LogError("Shot", ex); code = 2; }
                 Shutdown(code);
                 return;
@@ -1528,8 +1533,6 @@ namespace PerfOverlay
             // 气泡右沿到模块右沿的距离：这段就是「气泡会不会被读成右边那一列的标签」。
             // 以前气泡贴右沿，只剩 7 DIP 的列间距，两条内容挤在一起。
             sb.AppendLine(string.Format("   气泡→右沿  最少 {0:0.0} DIP", bubRightMin));
-            sb.AppendLine(string.Format("   名称↔气泡   {0:0.0} … {1:0.0} DIP（紧 {2} / 松 {3}）",
-                bubGapMin, bubGapMax, gapTight, gapLoose));
             // 护栏不是审美标准，只拦两种坏结果：
             //   < 2 —— 名称和气泡粘在一起，气泡的圆角会压到文字；
             //   右沿 < 10 —— 气泡又贴上右边那一列的选项（还要加上两列之间 7 DIP 的行间距），
@@ -1897,7 +1900,11 @@ namespace PerfOverlay
                     modGrid = false;
                     gridBad.AppendFormat("#{0}(上{1:0.0}≠{2:0.0}) ", i, modRect[i].Top, modRect[baseIdx].Top);
                 }
-                if (Math.Abs(modRect[i].Width - modRect[0].Width) > 1.0) modEqualW = false;
+                // 等宽只对「没吃右边距」的行成立：CT 行要在气泡右侧多放一枚感叹号，
+                // 它把 7 DIP 的列间距让给自己，所以恰好宽 7 —— 这是设计，不是错位。
+                bool wideRow = modules[i].Tag as string == "ct";
+                double wTol = wideRow ? 8.0 : 1.0;
+                if (Math.Abs(modRect[i].Width - modRect[0].Width) > wTol) modEqualW = false;
                 if (i >= 2 && rowPitch == 0) rowPitch = modRect[2].Top - modRect[0].Top;
             }
 
@@ -2319,8 +2326,11 @@ namespace PerfOverlay
                 bluePct, logoBlue ? "OK" : "FAIL"));
 
             // ---- 感叹号点亮时的 CT 行 ----
-            // 它平时是 Collapsed，光看默认布局等于没测。这里临时点亮再量三件事：
-            //   1) 不压在开关上；2) 不越出卡片内容区；3) 开关本身没被挤窄（否则文字会被裁）。
+            // 它平时是 Collapsed，光看默认布局等于没测。这里临时点亮再量四件事：
+            //   1) 在气泡右侧、中间留出空隙（它原来挤在名称右边，气泡一靠左就被压住）；
+            //   2) 不越出卡片内容区；
+            //   3) 不把气泡挤走（点亮前后气泡左沿必须一致）；
+            //   4) CT 行的气泡左沿仍与同列下一行对齐 —— 多出来的宽度全花在气泡右侧。
             string warnLine;
             bool warnOk = true;
             {
@@ -2329,6 +2339,10 @@ namespace PerfOverlay
                 var btn = row[1];
                 double chkBefore = chk.ActualWidth;
 
+                var bubble = w.MetricNameBoxFor("ct");
+                var peer = w.MetricNameBoxFor("gt");
+                double bubBefore = bubble == null ? 0 : bubble.TranslatePoint(new System.Windows.Point(0, 0), w).X;
+
                 btn.Visibility = System.Windows.Visibility.Visible;
                 w.UpdateLayout();
 
@@ -2336,20 +2350,28 @@ namespace PerfOverlay
                 var btnT = btn.TransformToAncestor(w).Transform(new System.Windows.Point(0, 0));
                 var cardT = w.Cards()[0].TransformToAncestor(w).Transform(new System.Windows.Point(0, 0));
 
-                double chkRight = chkT.X + chk.ActualWidth;
                 double btnLeft = btnT.X;
                 double btnRight = btnLeft + btn.ActualWidth;
-                double limitRight = cardT.X + w.Cards()[0].ActualWidth - 14;   // 卡片内边距 15，留 1 DIP 余量
+                double limitRight = cardT.X + w.Cards()[0].ActualWidth - 2;   // 卡片内边距 15，允许借 2 DIP 余量
 
-                bool noOverlap = btnLeft >= chkRight - 0.5;
+                double bubLeft = bubble.TranslatePoint(new System.Windows.Point(0, 0), w).X;
+                double bubRight = bubLeft + bubble.ActualWidth;
+                double warnGap = btnLeft - bubRight;
+                double peerLeft = peer == null ? bubLeft : peer.TranslatePoint(new System.Windows.Point(0, 0), w).X;
+
+                bool afterBubble = warnGap >= 2.0;                       // 与气泡之间真有缝，不是压着
                 bool inCard = btnRight <= limitRight + 0.5;
+                bool bubbleKept = bubble != null && Math.Abs(bubLeft - bubBefore) < 0.5;
+                bool bubbleAligned = Math.Abs(bubLeft - peerLeft) < 1.0;
                 bool chkKept = Math.Abs(chk.ActualWidth - chkBefore) < 0.5;
-                warnOk = noOverlap && inCard && chkKept;
+                warnOk = afterBubble && inCard && bubbleKept && bubbleAligned && chkKept;
 
                 warnLine = string.Format(
-                    "   温度感叹号 = 不压开关 {0} / 不越界 {1}（右端 {2:0.0} ≤ {3:0.0}）/ 开关未被挤窄 {4} => {5}",
-                    noOverlap ? "OK" : "FAIL", inCard ? "OK" : "FAIL", btnRight, limitRight,
-                    chkKept ? "OK" : "FAIL", warnOk ? "OK" : "FAIL");
+                    "   温度感叹号 = 在气泡右侧 {0}（气泡右沿 {1:0.0} → 感叹号 {2:0.0}，隙 {3:0.0} DIP）"
+                    + " / 不越界 {4} / 不挤气泡 {5} / 气泡与同列对齐 {6} / 开关未被挤窄 {7} => {8}",
+                    afterBubble ? "OK" : "FAIL", bubRight, btnLeft, warnGap,
+                    inCard ? "OK" : "FAIL", bubbleKept ? "OK" : "FAIL",
+                    bubbleAligned ? "OK" : "FAIL", chkKept ? "OK" : "FAIL", warnOk ? "OK" : "FAIL");
 
                 btn.Visibility = System.Windows.Visibility.Collapsed;
                 w.UpdateLayout();

@@ -30,6 +30,12 @@ namespace PerfOverlay.Services
     public static class ReadmeShot
     {
         private const int Scale = 2;                 // 2x 渲染，README 里缩放后依然清晰
+
+        /// <summary>
+        /// 诊断开关：出图时把温度感叹号点亮。真实运行里它只在「组件没装」时出现，
+        /// 本机装过驱动就永远是 Collapsed —— 想看一眼间距只能强制点亮。
+        /// </summary>
+        public static bool ForceWarn;
         private static readonly Color DarkBackdrop = Color.FromArgb(0x14, 0x18, 0x1E);
         private static readonly Color LightBackdrop = Color.FromArgb(0xF2, 0xF5, 0xF9);
         private static readonly Color CanvasBackdrop = Color.FromArgb(0xFF, 0xFF, 0xFF);
@@ -183,6 +189,7 @@ namespace PerfOverlay.Services
             var w = new SettingsWindow();
             w.Bind(PanelSettings(theme));
             w.ApplyShotState(false);   // 自启关、帧采集显示正常态：图可复现且不带本机状态
+            if (ForceWarn) w.ForceTempWarn();   // 诊断出图：把感叹号点亮再拍
             w.ShowActivated = false;
             w.Opacity = 0;
             w.MoveOffscreen();
