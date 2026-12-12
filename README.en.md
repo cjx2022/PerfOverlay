@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.3/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.2 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.3 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
 
-![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/screenshot.png)
+![PerfOverlay control panel and overlay](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.3/docs/screenshot.png)
 
 > Left: control panel. Top right: overlay on a dark background. Bottom right: overlay on a light background.
 
@@ -47,7 +47,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 - **Color shift**: temperature ≥ 80 °C and memory / VRAM ≥ 90% turn the number red, and it reverts when the reading comes back down
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.2/docs/console-dark.png" width="620" alt="Control panel, dark theme">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.3/docs/console-dark.png" width="620" alt="Control panel, dark theme">
 </p>
 
 ## How the numbers are computed
@@ -86,6 +86,18 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
 
 ## Changelog
+
+### v1.2.3 (vs v1.2.2)
+
+**Fixed**
+
+- Metric name bubbles did not follow the theme: starting in dark and switching to light (or the reverse) left the bubble background and text on the old palette. The colours were captured as fixed brushes when the bubble was created, so swapping the resource dictionary never reached them. They now use resource references and follow both directions instantly.
+- The monitor icons in the overlay-position row were frozen the same way; they now use resource references too.
+- Three more spots used the same pattern (language switch, layout switch, hotkey error state) and were corrected as well.
+
+**Other**
+
+- The theme check now asserts the bubble and position-segment background/text colours in both directions (light→dark and dark→light).
 
 ### v1.2.2 (vs v1.2.1)
 

@@ -49,6 +49,15 @@
     <Color x:Key="DangerColor">#FFFF7B72</Color>
     <Color x:Key="ShadowColor">#FF000000</Color>
 
+    <!-- 玻璃拟态试验版专用，键与 Light.xaml 一一对应（ThemeManager.KeyDiff 会核对）。
+         深色底比浅色更暗，但 alpha 保持一致，换主题时磨砂强度不会突变。 -->
+    <Color x:Key="GlassCardFillColor">#59161D26</Color>
+    <Color x:Key="GlassCardStrokeColor">#59FFFFFF</Color>
+    <Color x:Key="GlassCardHighlightColor">#80FFFFFF</Color>
+    <Color x:Key="GlassShadowColor">#FF000000</Color>
+    <Color x:Key="GlassAccentFillColor">#D92F6FE8</Color>
+    <Color x:Key="GlassAccentHoverColor">#E94A85F5</Color>
+
     <SolidColorBrush x:Key="PageBg" Color="{StaticResource PageBgColor}" />
     <SolidColorBrush x:Key="CardBg" Color="{StaticResource CardBgColor}" />
     <SolidColorBrush x:Key="CardBorder" Color="{StaticResource CardBorderColor}" />
@@ -85,5 +94,12 @@
     <SolidColorBrush x:Key="DangerSoft" Color="{StaticResource DangerSoftColor}" />
     <SolidColorBrush x:Key="Danger" Color="{StaticResource DangerColor}" />
     <SolidColorBrush x:Key="ShadowBrush" Color="{StaticResource ShadowColor}" />
+
+    <SolidColorBrush x:Key="GlassCardFill" Color="{StaticResource GlassCardFillColor}" />
+    <SolidColorBrush x:Key="GlassCardStroke" Color="{StaticResource GlassCardStrokeColor}" />
+    <SolidColorBrush x:Key="GlassCardHighlight" Color="{StaticResource GlassCardHighlightColor}" />
+    <SolidColorBrush x:Key="GlassShadow" Color="{StaticResource GlassShadowColor}" />
+    <SolidColorBrush x:Key="GlassAccentFill" Color="{StaticResource GlassAccentFillColor}" />
+    <SolidColorBrush x:Key="GlassAccentHover" Color="{StaticResource GlassAccentHoverColor}" />
 
 </ResourceDictionary>

@@ -129,7 +129,7 @@
             </Grid.RowDefinitions>
 
             <!-- ================= 标题栏（单行，高 40） ================= -->
-            <Grid Grid.Row="0" Height="40" Background="{DynamicResource TitleBarBg}" MouseLeftButtonDown="OnTitleBarMouseDown">
+            <Grid x:Name="TitleBarRoot" Grid.Row="0" Height="40" Background="{DynamicResource TitleBarBg}" MouseLeftButtonDown="OnTitleBarMouseDown">
                 <StackPanel Orientation="Horizontal" Margin="18,0" VerticalAlignment="Center">
                     <!-- 标题左侧的 logo：和托盘、exe 文件图标同源（内嵌 ico），
                          深浅两套由代码按当前有效主题挑，XAML 里不写死图片路径。 -->

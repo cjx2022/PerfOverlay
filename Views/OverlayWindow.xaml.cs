@@ -272,6 +272,14 @@ namespace PerfOverlay.Views
         {
             InitializeComponent();
 
+            // 玻璃试验版：只给右键菜单换玻璃皮肤。浮窗本身永远是裸描边字，
+            // 这里不碰 RowsHost / OutlineText，几何与探针零回归。
+            if (GlassUi.Enabled)
+            {
+                var glassMenu = TryFindResource("FloatingMenuGlass") as Style;
+                if (glassMenu != null) CtxMenu.Style = glassMenu;
+            }
+
             MouseLeftButtonDown += OnCardMouseDown;
             MouseMove += OnCardMouseMove;
             MouseLeftButtonUp += OnCardMouseUp;

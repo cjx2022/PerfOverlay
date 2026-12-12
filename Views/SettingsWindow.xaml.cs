@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using PerfOverlay.Services;
@@ -150,6 +151,108 @@ namespace PerfOverlay.Views
             InitMetricModules();
             RefreshMetricLang();
             RebuildMetricOrder();
+
+            // 玻璃试验版：只换「有实体底」的面板外观，不碰任何设置逻辑。
+            // 原版 / 自检探针里 GlassUi.Enabled=false，这段完全空转，几何与对比度零回归。
+            if (GlassUi.Enabled)
+            {
+                // 程序化高斯模糊光晕背景：一次生成、尺寸变化时重画。
+                // 它是窗口自己的内容（离屏 render 的位图），因此随窗口移动天然跟随，
+                // 不再抓屏、不再有「背景定格成截图」的问题，也没有高频抓屏的闪烁。
+                Loaded += (s, a) =>
+                {
+                    GlassUi.SettleVisible(ContentRoot);
+                    ApplyGlassChrome();
+                    RefreshFrost();
+                };
+                SizeChanged += (s, a) => { ApplyGlassRoundOnly(); RefreshFrost(); };
+            }
+        }
+
+        // ---------------- 玻璃试验版：面板 ----------------
+
+        /// <summary>
+        /// 按当前窗口尺寸生成高斯模糊光晕底图。只在尺寸变化时重画，
+        /// 不抓屏、不透视桌面 —— 背景是抽象柔光，属于窗口内容，移动时自然跟随。
+        /// </summary>
+        private void RefreshFrost()
+        {
+            if (!GlassUi.Enabled) return;
+            double w = ActualWidth, h = ActualHeight;
+            if (w <= 0 || h <= 0) { w = Width; h = 620; }
+            var brush = GlassUi.CreateAuroraBrush(w, h);
+            if (brush != null)
+                Background = brush;
+            else if (!(Background is ImageBrush))
+                Background = new SolidColorBrush(GlassUi.GlassFill());
+        }
+
+        private bool _glassChromeApplied;
+
+        /// <summary>
+        /// 把面板内的实体块换成玻璃质感：四张卡片套 GlassCard，
+        /// 标题栏底色改半透明 —— 让窗口背景那层高斯模糊光晕透上来。
+        /// 只做一次（样式是 DynamicResource，切主题会自己跟随，不必重设）。
+        /// </summary>
+        private void ApplyGlassChrome()
+        {
+            if (_glassChromeApplied) return;
+            _glassChromeApplied = true;
+            try
+            {
+                var cardStyle = TryFindResource("GlassCard") as Style;
+                if (cardStyle != null)
+                {
+                    CardDisplay.Style = cardStyle;
+                    CardAppearance.Style = cardStyle;
+                    CardBehavior.Style = cardStyle;
+                    CardFrame.Style = cardStyle;
+                }
+                // 标题栏换半透明玻璃色，光晕从底下透上来
+                var glassFill = TryFindResource("GlassCardFill") as Brush;
+                if (glassFill != null) TitleBarRoot.Background = glassFill;
+
+                // 主按钮换玻璃按钮：遍历可视树，把用 PrimaryButton 的 Button 换掉。
+                // 用 Style key 比对（TryFindResource 取原样式），覆盖 XAML 里的两个主按钮
+                // 以及代码动态创建的改名窗按钮。
+                var oldStyle = TryFindResource("PrimaryButton") as Style;
+                var glassStyle = TryFindResource("GlassPrimaryButton") as Style;
+                if (oldStyle != null && glassStyle != null)
+                    SwapButtonStyle(this, oldStyle, glassStyle);
+            }
+            catch (Exception) { }
+        }
+
+        private static void SwapButtonStyle(DependencyObject root, Style from, Style to)
+        {
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                var btn = child as System.Windows.Controls.Button;
+                if (btn != null && ReferenceEquals(btn.Style, from)) btn.Style = to;
+                SwapButtonStyle(child, from, to);
+            }
+        }
+
+        private void ApplyGlassToPanel()
+        {
+            RefreshFrost();
+            ApplyGlassRoundOnly();
+        }
+
+        private void ApplyGlassRoundOnly()
+        {
+            if (!GlassUi.Enabled) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero) GlassUi.ApplyRoundRegion(hwnd, 14);
+        }
+
+        /// <summary>主题切换后由 App 调用：换主题要重画光晕底图的配色（ImageBrush 不吃 DynamicResource）。</summary>
+        public void RefreshGlassTheme()
+        {
+            if (!GlassUi.Enabled) return;
+            ApplyGlassToPanel();
         }
 
         // ==================================================================
@@ -226,22 +329,27 @@ namespace PerfOverlay.Views
 
                 // 名称气泡：圆角 + 淡底 + 居中文字，不再是那条下划线。
                 // 文字超长在气泡内省略，绝不撑宽模块 —— 组内/组外间距都是定值。
+                //
+                // 颜色必须用 SetResourceReference，不能 Res() 取一把刷子再赋上去：
+                // FindResource 返回的是「此刻」那个 SolidColorBrush 实例，赋给属性等于把
+                // 当时的颜色冻在元素上。换主题只换 Application.Resources 里的字典，这个
+                // 属性还指着旧刷子 —— 表现就是「启动时深色，切浅色气泡还是深色；启动时
+                // 浅色，切深色也一样」（v1.2.3 修的就是这条）。
                 var label = new System.Windows.Controls.TextBlock
                 {
                     FontSize = 10,
-                    Foreground = Res("TextSecondary"),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     Text = key == "clock" ? L10n.T("L.Clock") : _s.DisplayName(key)
                 };
+                label.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextSecondary");
+
                 var bubble = new System.Windows.Controls.Border
                 {
                     Height = 20,
                     Margin = new Thickness(4, 0, 0, 0),
                     Padding = new Thickness(3, 0, 3, 0),
-                    Background = Res("SegBg"),
-                    BorderBrush = Res("SegBorder"),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(9),
                     Cursor = Cursors.Hand,
@@ -250,6 +358,8 @@ namespace PerfOverlay.Views
                     ToolTip = L10n.T(key == "clock" ? "L.MetricDragTip" : "L.MetricNameTip"),
                     Child = label
                 };
+                bubble.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "SegBg");
+                bubble.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "SegBorder");
                 System.Windows.Controls.Grid.SetColumn(bubble, 1);
                 grid.Children.Add(bubble);
 
@@ -636,9 +746,9 @@ namespace PerfOverlay.Views
                 Text = L10n.T("L.MetricNameEditTitle"),
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = Res("TextPrimary"),
                 Margin = new Thickness(0, 0, 0, 6)
             };
+            title.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextPrimary");
             stack.Children.Add(title);
 
             var edit = new System.Windows.Controls.TextBox
@@ -2022,8 +2132,10 @@ namespace PerfOverlay.Views
         {
             if (TxtLangZh == null || TxtLangEn == null) return;
             bool en = L10n.IsEnglish;
-            TxtLangZh.Foreground = Res(en ? "TextHint" : "AccentText");
-            TxtLangEn.Foreground = Res(en ? "AccentText" : "TextHint");
+            // 挂资源引用而不是赋一把取出来的刷子：这两个词表达「当前语言」，
+            // 换语言要换 key，换主题要换颜色 —— 只有资源引用能同时满足。
+            TxtLangZh.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, en ? "TextHint" : "AccentText");
+            TxtLangEn.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, en ? "AccentText" : "TextHint");
             if (BtnLang != null) BtnLang.ToolTip = L10n.T("L.LangSwitchTip");
             // 托盘开关的 tooltip 由代码赋值（要按可见性在两句话之间换），
             // 不吃 DynamicResource —— 语言切了必须在这里重赋一次，否则一直挂着旧语言那句。
@@ -2054,8 +2166,8 @@ namespace PerfOverlay.Views
         private void RefreshLayoutUi()
         {
             if (TxtLayoutRow == null || TxtLayoutCol == null) return;
-            TxtLayoutRow.Foreground = Res(_layoutColumn ? "TextHint" : "AccentText");
-            TxtLayoutCol.Foreground = Res(_layoutColumn ? "AccentText" : "TextHint");
+            TxtLayoutRow.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, _layoutColumn ? "TextHint" : "AccentText");
+            TxtLayoutCol.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, _layoutColumn ? "AccentText" : "TextHint");
             if (BtnLayout != null) BtnLayout.ToolTip = L10n.T("L.LayoutTip");
         }
 
@@ -2342,16 +2454,19 @@ namespace PerfOverlay.Views
 
         private System.Windows.Controls.Button BuildScreenSegment(int index, bool current)
         {
-            Brush fg = Res(current ? "AccentText" : "TextHint");
+            // 传 key 而不是刷子：小显示器是逐层拼出来的（框、数字、支架、底座），
+            // 每一层都要自己挂资源引用才能在换主题时一起变色。取一把刷子再分发下去，
+            // 四层会同时冻在旧主题色上（v1.2.3 修）。
+            string fgKey = current ? "AccentText" : "TextHint";
 
             var btn = new System.Windows.Controls.Button
             {
                 Style = (Style)FindResource("ScreenSegButton"),
                 Tag = index,
-                Content = MonitorGlyph(index + 1, fg, current),
+                Content = MonitorGlyph(index + 1, fgKey, current),
                 ToolTip = L10n.F("L.ScreenSwitchTip", index + 1),
             };
-            if (current) btn.Background = Res("AccentSoft");
+            if (current) btn.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "AccentSoft");
             btn.Click += OnScreenPicked;
             return btn;
         }
@@ -2361,7 +2476,7 @@ namespace PerfOverlay.Views
         /// 不用字体里的符号（🖥 / ▣）：那些字符在精简系统上会缺字形，
         /// 缺字形时 WPF 会回落到别的字体，尺寸和基线全变。
         /// </summary>
-        private static FrameworkElement MonitorGlyph(int number, Brush fg, bool current)
+        private static FrameworkElement MonitorGlyph(int number, string fgKey, bool current)
         {
             var g = new System.Windows.Controls.Grid { Width = 16, Height = 14 };
             g.RowDefinitions.Add(new System.Windows.Controls.RowDefinition { Height = new GridLength(10.5) });
@@ -2370,41 +2485,42 @@ namespace PerfOverlay.Views
 
             var screen = new System.Windows.Controls.Border
             {
-                BorderBrush = fg,
                 BorderThickness = new Thickness(current ? 1.4 : 1.0),
                 CornerRadius = new CornerRadius(2),
                 VerticalAlignment = VerticalAlignment.Top,
             };
+            screen.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, fgKey);
+
             var num = new System.Windows.Controls.TextBlock
             {
                 Text = number.ToString(),
                 FontSize = 7.5,
-                Foreground = fg,
                 FontWeight = current ? FontWeights.Bold : FontWeights.Normal,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
             };
+            num.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, fgKey);
             screen.Child = num;
             System.Windows.Controls.Grid.SetRow(screen, 0);
 
             var stand = new System.Windows.Controls.Border
             {
                 Width = 1.4,
-                Background = fg,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            stand.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, fgKey);
             System.Windows.Controls.Grid.SetRow(stand, 1);
 
             var foot = new System.Windows.Controls.Border
             {
                 Width = 7,
                 Height = 1.2,
-                Background = fg,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Bottom,
             };
+            foot.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, fgKey);
             System.Windows.Controls.Grid.SetRow(foot, 2);
 
             g.Children.Add(screen);
@@ -2444,18 +2560,13 @@ namespace PerfOverlay.Views
         public System.Windows.FrameworkElement HotkeyRowElement { get { return HotkeyRow; } }
 
         /// <summary>按主题取色：错误红与聚焦蓝都由主题决定，深色下用更亮的红才看得清。</summary>
-        private Brush Res(string key)
-        {
-            try { return (Brush)FindResource(key); } catch (Exception) { return Brushes.Gray; }
-        }
-
         private void ShowHotkey(string spec, bool error, string errorText)
         {
             if (error)
             {
                 TxtHotkey.Text = errorText;
-                TxtHotkey.Foreground = Res("Danger");
-                HotkeyBox.BorderBrush = Res("Danger");
+                TxtHotkey.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "Danger");
+                HotkeyBox.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "Danger");
                 return;
             }
 
@@ -2480,7 +2591,7 @@ namespace PerfOverlay.Views
             _capturingHotkey = true;
             TxtHotkey.Text = L10n.T("L.HotkeyPressing");
             TxtHotkey.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextSecondary");
-            HotkeyBox.BorderBrush = Res("Accent");
+            HotkeyBox.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "Accent");
             Keyboard.Focus(HotkeyBox);
             e.Handled = true;
         }

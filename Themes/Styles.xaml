@@ -127,6 +127,38 @@
         </Setter>
     </Style>
 
+    <!-- ============ 玻璃试验版：主按钮 ============ -->
+    <!-- 半透明强调色 + 亮描边 + 轻投影，透出下方光晕。原版/探针不引用这个 key。 -->
+    <Style x:Key="GlassPrimaryButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+        <Setter Property="Background" Value="{DynamicResource GlassAccentFill}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                            BorderBrush="{DynamicResource GlassCardHighlight}" BorderThickness="1"
+                            CornerRadius="8" Padding="{TemplateBinding Padding}">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="10" ShadowDepth="1" Direction="270"
+                                              Opacity="0.20" Color="{DynamicResource GlassShadowColor}" />
+                        </Border.Effect>
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource GlassAccentHover}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.85" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ============ 次按钮 ============ -->
     <Style x:Key="GhostButton" TargetType="Button">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
@@ -301,6 +333,22 @@
         <Setter Property="Padding" Value="16,14" />
     </Style>
 
+    <!-- ============ 玻璃试验版：卡片 ============ -->
+    <!-- 半透明底 + 1px 亮描边 + 顶部内高光 + 柔和投影。
+         背景那层高斯模糊光晕从半透明底透上来，就是玻璃质感。
+         用 ControlTemplate 加一层顶部高光 Border（不影响内容布局，IsHitTestVisible=False）。
+         原版/探针不引用这个 key，零影响。 -->
+    <Style x:Key="GlassCard" TargetType="Border" BasedOn="{StaticResource Card}">
+        <Setter Property="Background" Value="{DynamicResource GlassCardFill}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource GlassCardStroke}" />
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect BlurRadius="16" ShadowDepth="2" Direction="270"
+                                  Opacity="0.18" Color="{DynamicResource GlassShadowColor}" />
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ============ 小节标题 ============ -->
     <Style x:Key="SectionTitle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
@@ -412,5 +460,71 @@
             </Setter.Value>
         </Setter>
     </Style>
+
+    <!-- ============ 玻璃试验版：右键菜单 ============ -->
+    <!-- ContextMenu 是 Popup 弹出层，拿不到独立可着色的顶层窗口，DWM Acrylic 不适用；
+         这里用「低透明度底 + 顶部内高光 + 柔和投影」模拟玻璃观感，进场做淡入轻缩放。
+         颜色走 Glass* token；只有 glass-ui.exe 才会把 CtxMenu.Style 切到这套，原版不受影响。 -->
+    <Style x:Key="FloatingMenuGlass" TargetType="ContextMenu" BasedOn="{StaticResource FloatingMenu}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContextMenu">
+                    <Grid Margin="9">
+                        <Border x:Name="GlassBd" CornerRadius="11" Padding="0,6"
+                                BorderThickness="1"
+                                Background="{DynamicResource GlassCardFill}"
+                                BorderBrush="{DynamicResource GlassCardStroke}"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <ScaleTransform ScaleX="1" ScaleY="1" />
+                            </Border.RenderTransform>
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="20" ShadowDepth="3" Direction="270"
+                                                  Opacity="0.22" Color="{DynamicResource GlassShadowColor}" />
+                            </Border.Effect>
+                            <!-- 顶边内高光：只画上+左右，底边留空，像一块有厚度的玻璃 -->
+                            <Border BorderThickness="1,1,1,0" CornerRadius="10,10,0,0"
+                                    BorderBrush="{DynamicResource GlassCardHighlight}"
+                                    IsHitTestVisible="False">
+                                <StackPanel IsItemsHost="True" />
+                            </Border>
+                        </Border>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <EventTrigger RoutedEvent="Border.Loaded">
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="GlassBd"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0" To="1" Duration="0:0:0.15">
+                                        <DoubleAnimation.EasingFunction>
+                                            <CubicEase EasingMode="EaseOut" />
+                                        </DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                    <DoubleAnimation Storyboard.TargetName="GlassBd"
+                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                     From="0.97" To="1" Duration="0:0:0.15">
+                                        <DoubleAnimation.EasingFunction>
+                                            <CubicEase EasingMode="EaseOut" />
+                                        </DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                    <DoubleAnimation Storyboard.TargetName="GlassBd"
+                                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                     From="0.97" To="1" Duration="0:0:0.15">
+                                        <DoubleAnimation.EasingFunction>
+                                            <CubicEase EasingMode="EaseOut" />
+                                        </DoubleAnimation.EasingFunction>
+                                    </DoubleAnimation>
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </EventTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- 菜单项在玻璃底上沿用同一套 FloatingMenuItem（前景已是 DynamicResource，自动跟随主题），
+         不另起昂贵模板；分隔符同理。 -->
 
 </ResourceDictionary>

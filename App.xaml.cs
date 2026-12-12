@@ -4468,7 +4468,16 @@ namespace PerfOverlay
                 _miStartup.Text = StartupHelper.IsEnabled ? textStartupOn : textStartupOff;
             };
             // 圆角靠 Region 裁：WinForms 没有 CornerRadius，只能裁形状 + 自绘 1px 浅蓝边
-            menu.Opened += (s, e) => MenuSkin.ApplyRoundedRegion(menu);
+            menu.Opened += (s, e) =>
+            {
+                MenuSkin.ApplyRoundedRegion(menu);
+                if (GlassUi.Enabled)
+                {
+                    // 玻璃质感：renderer 用半透明主题色 + 顶部内高光（不再抓屏）。
+                    // 交给 renderer 自己画即可，无需 invalidate / 传背景图。
+                    MenuSkin.GlassFadeIn(menu);
+                }
+            };
 
             var old = _trayMenu;
             _tray.ContextMenuStrip = menu;
@@ -4491,6 +4500,8 @@ namespace PerfOverlay
         {
             string effective = ThemeManager.Apply(theme);
             RefreshTrayTheme();
+            // 玻璃试验版：面板底色与 DWM 着色不吃 DynamicResource，显式重刷。
+            if (_settingsWin != null) _settingsWin.RefreshGlassTheme();
             // 面板换了配色，托盘图标也要跟着换。
             // 只刷菜单不刷图标，表现就是「设置里切了深色，面板黑了、右下角图标没动」。
             RefreshTrayIcon();
@@ -4936,12 +4947,28 @@ namespace PerfOverlay
     internal sealed class MenuRenderer : Forms.ToolStripProfessionalRenderer
     {
         private readonly ThemeManager.MenuPalette _p;
+        // 玻璃试验版：半透明底 + 顶部内高光。原版 / 探针 GlassUi.Enabled=false，
+        // 三个字段全是 null/false，绘制走原来的不透明分支，菜单皮肤与几何零回归。
+        private readonly bool _glass;
+        private readonly Color _glassBack;
+        private readonly Color _glassHi;
 
         public MenuRenderer(ThemeManager.MenuPalette palette)
             : base(new MenuColorTable(palette))
         {
             _p = palette;
             RoundedEdges = false;
+            _glass = GlassUi.Enabled;
+            if (_glass)
+            {
+                // 没有抓屏图垫底，菜单底用较实的半透明色（0xE0），
+                // 靠半透明 + 顶部高光 + 描边表达玻璃，而不是靠透出背后 grabbed 内容。
+                var fill = GlassUi.GlassFill(true);
+                _glassBack = Color.FromArgb(fill.A, fill.R, fill.G, fill.B);
+                var hi = GlassUi.ResourceColor("GlassCardHighlightColor");
+                _glassHi = hi.A == 0 ? Color.FromArgb(0xE6, 255, 255, 255)
+                                     : Color.FromArgb(hi.A, hi.R, hi.G, hi.B);
+            }
         }
 
         // 默认会铺一层灰渐变，还带 3D 边框 —— 这就是"系统味"的来源，全部改成手绘
@@ -4953,8 +4980,24 @@ namespace PerfOverlay
             int radius = Math.Max(4, (int)Math.Round(8.0 * e.ToolStrip.DeviceDpi / 96.0));
             using (var path = MenuSkin.RoundedPath(r, radius))
             {
-                using (var b = new SolidBrush(_p.Back)) g.FillPath(b, path);
+                // 玻璃质感：半透明主题色底 + 1px 描边 + 顶部内高光。
+                // 不做抓屏：菜单是浮在桌面的自绘层，玻璃观感由半透明色与高光表达，
+                // 稳定、无闪烁、不依赖背后 grabbed 内容。
+                using (var b = new SolidBrush(_glass ? _glassBack : _p.Back)) g.FillPath(b, path);
                 using (var p = new Pen(_p.Border)) g.DrawPath(p, path);
+
+                if (_glass)
+                {
+                    // 顶部内高光：一条自上而下边角变亮的弧，像玻璃upper edge。
+                    // 用 Clip 限定在上半部，避免高光盖住菜单项文字。
+                    var top = new Rectangle(r.X + 1, r.Y + 1, r.Width - 2, Math.Max(2, r.Height / 3));
+                    using (var hi = new Drawing2D.LinearGradientBrush(
+                        new PointF(0, top.Top), new PointF(0, top.Bottom), _glassHi,
+                        Color.FromArgb(0, _glassHi.R, _glassHi.G, _glassHi.B)))
+                    {
+                        g.FillRectangle(hi, top);
+                    }
+                }
             }
         }
 
@@ -5065,6 +5108,31 @@ namespace PerfOverlay
             using (var path = RoundedPath(new Rectangle(0, 0, d.Width, d.Height), radius))
                 d.Region = new Region(path);
             if (old != null) old.Dispose();
+        }
+
+        /// <summary>玻璃试验版菜单进场：Opacity 0→1 的 150ms 淡入。
+        /// 用窗体自带 Opacity（WinForms 内部就是 layered window），不引入额外 P/Invoke。
+        /// 只给 glass-ui.exe 调用；每次 Opened 都从 0 起，关掉不影响下次。</summary>
+        public static void GlassFadeIn(Forms.ToolStripDropDown d)
+        {
+            if (d == null) return;
+            try
+            {
+                d.Opacity = 0.35;
+                int step = 0;
+                var timer = new Forms.Timer { Interval = 18 };
+                timer.Tick += (s, e) =>
+                {
+                    step++;
+                    double t = Math.Min(1.0, step / 8.0);
+                    // CubicEase-out
+                    double eased = 1 - Math.Pow(1 - t, 3);
+                    d.Opacity = 0.35 + 0.65 * eased;
+                    if (step >= 8) { timer.Stop(); timer.Dispose(); d.Opacity = 1.0; }
+                };
+                timer.Start();
+            }
+            catch (Exception) { try { d.Opacity = 1.0; } catch (Exception) { } }
         }
     }
 

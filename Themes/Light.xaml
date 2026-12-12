@@ -46,6 +46,17 @@
     <Color x:Key="DangerColor">#FFC0392B</Color>
     <Color x:Key="ShadowColor">#FF26456B</Color>
 
+    <!-- 玻璃拟态试验版专用（只有 glass-ui 浮窗外壳引用，原版浮窗不受影响）。
+         FillColor 同时给 WPF 卡片底与 DWM Acrylic 着色：alpha 压到 0x59，
+         否则卡片把系统模糊整个盖住，磨砂就白做了。Dark.xaml 必须同键。 -->
+    <Color x:Key="GlassCardFillColor">#59F7FAFF</Color>
+    <Color x:Key="GlassCardStrokeColor">#B3FFFFFF</Color>
+    <Color x:Key="GlassCardHighlightColor">#E6FFFFFF</Color>
+    <Color x:Key="GlassShadowColor">#FF26456B</Color>
+    <!-- 玻璃主按钮：半透明强调色，透出下面光晕 -->
+    <Color x:Key="GlassAccentFillColor">#D92C6BF0</Color>
+    <Color x:Key="GlassAccentHoverColor">#E91E56D5</Color>
+
     <SolidColorBrush x:Key="PageBg" Color="{StaticResource PageBgColor}" />
     <SolidColorBrush x:Key="CardBg" Color="{StaticResource CardBgColor}" />
     <SolidColorBrush x:Key="CardBorder" Color="{StaticResource CardBorderColor}" />
@@ -82,5 +93,12 @@
     <SolidColorBrush x:Key="DangerSoft" Color="{StaticResource DangerSoftColor}" />
     <SolidColorBrush x:Key="Danger" Color="{StaticResource DangerColor}" />
     <SolidColorBrush x:Key="ShadowBrush" Color="{StaticResource ShadowColor}" />
+
+    <SolidColorBrush x:Key="GlassCardFill" Color="{StaticResource GlassCardFillColor}" />
+    <SolidColorBrush x:Key="GlassCardStroke" Color="{StaticResource GlassCardStrokeColor}" />
+    <SolidColorBrush x:Key="GlassCardHighlight" Color="{StaticResource GlassCardHighlightColor}" />
+    <SolidColorBrush x:Key="GlassShadow" Color="{StaticResource GlassShadowColor}" />
+    <SolidColorBrush x:Key="GlassAccentFill" Color="{StaticResource GlassAccentFillColor}" />
+    <SolidColorBrush x:Key="GlassAccentHover" Color="{StaticResource GlassAccentHoverColor}" />
 
 </ResourceDictionary>

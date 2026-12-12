@@ -129,15 +129,18 @@ namespace PerfOverlay.Services
             double worstLive;
             int hardLight = MeasureWindow(live, "浅色（建窗时）", sb, out n, out wa, out worstLive);
 
-            Color cBefore = FindTextColor(live, "CPU 使用率");
+            // 取「监控项本体」里的文字色，而不是按文本内容全树搜：
+            // 气泡里也有同一句「CPU 使用率」，按文本搜会撞上气泡；找不到时
+            // FirstTextColor 返回 Transparent，Hex 打成 #FFFFFF，看起来像真失败（假红）。
+            Color cBefore = FirstTextColor(live.MetricSwitchFor("cpu"));
             ThemeManager.Apply(ThemeManager.Dark);
             live.UpdateLayout();
-            Color cAfter = FindTextColor(live, "CPU 使用率");
+            Color cAfter = FirstTextColor(live.MetricSwitchFor("cpu"));
             int hardAfterDark = MeasureWindow(live, "切到深色后", sb, out n, out wa, out worstLive);
 
             ThemeManager.Apply(ThemeManager.Light);
             live.UpdateLayout();
-            Color cBack = FindTextColor(live, "CPU 使用率");
+            Color cBack = FirstTextColor(live.MetricSwitchFor("cpu"));
             int hardBackLight = MeasureWindow(live, "切回浅色后", sb, out n, out wa, out worstLive);
 
             ThemeManager.Apply(ThemeManager.Dark);
@@ -158,6 +161,98 @@ namespace PerfOverlay.Services
                 fails++;
                 sb.AppendLine("   ✗ 就地切换后仍有文字看不清 —— 多半是视图里用 StaticResource 引了颜色 token");
             }
+
+            // ---- 代码构建的控件：名称气泡 / 位置档位 ----
+            // 这两类是 XAML 测不到的：它们的颜色由 C# 赋值，不是写在控件上的 DynamicResource。
+            // 踩过的坑：用 FindResource 取出一把刷子再赋给 Background，等于把「当时的颜色」
+            // 冻在元素上，换字典后纹丝不动 —— 表现为「切主题后气泡还是旧色，点一下位置按钮
+            // 才跟着变」（点按钮让模板 Trigger 重跑了一次）。这里逐项量实际像素色。
+            sb.AppendLine();
+            sb.AppendLine("-- 代码构建控件（气泡 / 位置档位）--");
+
+            ThemeManager.Apply(ThemeManager.Light);
+            var cc = new SettingsWindow();
+            cc.Bind(new AppSettings());
+            cc.Opacity = 0;
+            cc.MoveOffscreen();
+            cc.Show();
+            cc.UpdateLayout();
+            cc.SetPositionMode(0);
+            cc.UpdateLayout();
+
+            var bubble = cc.MetricNameBoxFor("cpu");
+            Color bubbleLight = BrushColor(bubble, Border.BackgroundProperty);
+            Color bubbleTextLight = FirstTextColor(bubble);
+            Color posLight = TemplateBackground(cc.PositionButtons()[0]);
+            Color posTextLight = BrushColor(cc.PositionButtons()[0], Control.ForegroundProperty);
+
+            ThemeManager.Apply(ThemeManager.Dark);
+            cc.UpdateLayout();
+
+            Color bubbleDark = BrushColor(bubble, Border.BackgroundProperty);
+            Color bubbleTextDark = FirstTextColor(bubble);
+            Color posDark = TemplateBackground(cc.PositionButtons()[0]);
+            Color posTextDark = BrushColor(cc.PositionButtons()[0], Control.ForegroundProperty);
+
+            Color wantBubbleDark = ThemeManager.ColorOf("SegBg");
+            Color wantTextDark = ThemeManager.ColorOf("TextSecondary");
+            Color wantPosDark = ThemeManager.ColorOf("AccentSoft");
+            Color wantPosTextDark = ThemeManager.ColorOf("AccentText");
+
+            bool bubbleOk = Same(bubbleDark, wantBubbleDark) && !Same(bubbleDark, bubbleLight);
+            bool bubbleTextOk = Same(bubbleTextDark, wantTextDark) && !Same(bubbleTextDark, bubbleTextLight);
+            bool posOk = Same(posDark, wantPosDark) && !Same(posDark, posLight);
+            bool posTextOk = Same(posTextDark, wantPosTextDark) && !Same(posTextDark, posTextLight);
+
+            sb.AppendLine(string.Format("   气泡底：浅 {0} → 深 {1}（深色 token {2}）{3}",
+                Hex(bubbleLight), Hex(bubbleDark), Hex(wantBubbleDark), bubbleOk ? "OK" : "✗"));
+            sb.AppendLine(string.Format("   气泡字：浅 {0} → 深 {1}（深色 token {2}）{3}",
+                Hex(bubbleTextLight), Hex(bubbleTextDark), Hex(wantTextDark), bubbleTextOk ? "OK" : "✗"));
+            sb.AppendLine(string.Format("   位置档位底：浅 {0} → 深 {1}（深色 token {2}）{3}",
+                Hex(posLight), Hex(posDark), Hex(wantPosDark), posOk ? "OK" : "✗"));
+            sb.AppendLine(string.Format("   位置档位字：浅 {0} → 深 {1}（深色 token {2}）{3}",
+                Hex(posTextLight), Hex(posTextDark), Hex(wantPosTextDark), posTextOk ? "OK" : "✗"));
+            if (!bubbleOk) fails++;
+            if (!bubbleTextOk) fails++;
+            if (!posOk) fails++;
+            if (!posTextOk) fails++;
+
+            cc.CloseForShutdown();
+
+            // ---- 反向：深色下建窗，再切浅色（用户报的第二种场景）----
+            // 正向已经证明「建窗时浅色 → 切深色」会跟；反向必须单独测：
+            // 有些写法只在「当前值恰好等于某套主题」时才碰巧对，方向一换就露馅。
+            ThemeManager.Apply(ThemeManager.Dark);
+            var cd = new SettingsWindow();
+            cd.Bind(new AppSettings());
+            cd.Opacity = 0;
+            cd.MoveOffscreen();
+            cd.Show();
+            cd.UpdateLayout();
+
+            var bubble2 = cd.MetricNameBoxFor("cpu");
+            Color darkBuildBubble = BrushColor(bubble2, Border.BackgroundProperty);
+            Color darkBuildText = FirstTextColor(bubble2);
+
+            ThemeManager.Apply(ThemeManager.Light);
+            cd.UpdateLayout();
+
+            Color lightAfterBubble = BrushColor(bubble2, Border.BackgroundProperty);
+            Color lightAfterText = FirstTextColor(bubble2);
+            Color wantBubbleLight = ThemeManager.ColorOf("SegBg");
+            Color wantTextLight = ThemeManager.ColorOf("TextSecondary");
+
+            bool revBubble = Same(lightAfterBubble, wantBubbleLight) && !Same(lightAfterBubble, darkBuildBubble);
+            bool revText = Same(lightAfterText, wantTextLight) && !Same(lightAfterText, darkBuildText);
+
+            sb.AppendLine(string.Format("   反向（深色建窗→浅色）气泡底：{0} → {1}（浅色 token {2}）{3}",
+                Hex(darkBuildBubble), Hex(lightAfterBubble), Hex(wantBubbleLight), revBubble ? "OK" : "✗"));
+            sb.AppendLine(string.Format("   反向（深色建窗→浅色）气泡字：{0} → {1}（浅色 token {2}）{3}",
+                Hex(darkBuildText), Hex(lightAfterText), Hex(wantTextLight), revText ? "OK" : "✗"));
+            if (!revBubble) fails++;
+            if (!revText) fails++;
+
+            cd.CloseForShutdown();
 
             ThemeManager.Apply(ThemeManager.Light);
 
@@ -225,6 +320,49 @@ namespace PerfOverlay.Services
         private static bool Same(Color a, Color b)
         {
             return a.R == b.R && a.G == b.G && a.B == b.B;
+        }
+
+        /// <summary>取某个元素上某个 Brush 属性的实际颜色；不是实色就返回透明。</summary>
+        private static Color BrushColor(DependencyObject d, DependencyProperty prop)
+        {
+            var fe = d as FrameworkElement;
+            if (fe == null) return Colors.Transparent;
+            var b = fe.GetValue(prop) as SolidColorBrush;
+            return b == null ? Colors.Transparent : b.Color;
+        }
+
+        /// <summary>子树里第一个 TextBlock 的前景色（气泡里的文字）。</summary>
+        private static Color FirstTextColor(DependencyObject root)
+        {
+            if (root == null) return Colors.Transparent;
+            var tb = root as TextBlock;
+            if (tb != null) return SolidColor(tb.Foreground);
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                Color c = FirstTextColor(VisualTreeHelper.GetChild(root, i));
+                if (c.A != 0) return c;
+            }
+            return Colors.Transparent;
+        }
+
+        /// <summary>
+        /// 分段按钮模板里那枚 "Bd" Border 的实际底色 —— 选中态就画在它上面。
+        /// 必须 ApplyTemplate 之后才能 FindName：没应用模板时拿到 null，会假绿成「透明 = 透明」。
+        /// </summary>
+        private static Color TemplateBackground(FrameworkElement ctl)
+        {
+            try
+            {
+                var c = ctl as Control;
+                if (c == null) return Colors.Transparent;
+                c.ApplyTemplate();
+                var bd = c.Template == null ? null : c.Template.FindName("Bd", c) as Border;
+                if (bd == null) return Colors.Transparent;
+                var b = bd.Background as SolidColorBrush;
+                return b == null ? Colors.Transparent : b.Color;
+            }
+            catch (Exception) { return Colors.Transparent; }
         }
 
         private static string Hex(Color c)
