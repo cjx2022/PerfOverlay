@@ -322,7 +322,16 @@ namespace PerfOverlay.Views
                 // 两列：开关 + 气泡。手柄那一列已经删掉，省出来的宽度给开关。
                 var grid = new System.Windows.Controls.Grid { Margin = new Thickness(0, 0, 7, 10), Tag = key };
                 grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(54) });
+                // 气泡列宽 60：气泡不再"贴右拉伸"，而是固定宽度 + 左对齐。
+                //
+                // 早先是「列宽 54 + 气泡 Stretch」，气泡右沿死死贴着模块右沿，离右边那一列的
+                // 开关只有 7 DIP —— 看着像气泡是右边那项的标签，容易读错归属。单纯把列加宽
+                // （上一版试过 64）只让左沿内缩、右沿不动，反而更贴右边。
+                //
+                // 现在：气泡宽 48 固定、靠左，左沿跟着 star 列一起左移 6 DIP（更靠近名称），
+                // 右沿同时左移 12 DIP（离右侧选项更远）。列宽 70 是量化边界内能取的最大值：
+                // 再宽，英文的 "GPU temp" 就会被气泡压住（实测该行余量只有 10 DIP，双语都要留够）。
+                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(60) });
 
                 System.Windows.Controls.Grid.SetColumn(unit, 0);
                 grid.Children.Add(unit);
@@ -348,12 +357,15 @@ namespace PerfOverlay.Views
                 var bubble = new System.Windows.Controls.Border
                 {
                     Height = 20,
-                    Margin = new Thickness(4, 0, 0, 0),
-                    Padding = new Thickness(3, 0, 3, 0),
+                    Width = 48,
+                    Margin = new Thickness(0),
+                    Padding = new Thickness(2, 0, 2, 0),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(9),
                     Cursor = Cursors.Hand,
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    // 左对齐而不是 Stretch：右沿要离右边那一列远一点，
+                    // 左沿要贴着自己这行的名称，两个方向都要，只有固定宽度 + 靠左能做到。
+                    HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = L10n.T(key == "clock" ? "L.MetricDragTip" : "L.MetricNameTip"),
                     Child = label
@@ -1425,6 +1437,25 @@ namespace PerfOverlay.Views
             var cb = unit as System.Windows.Controls.CheckBox;
             if (cb != null) return cb;
             return FindChild<System.Windows.Controls.CheckBox>(unit);
+        }
+
+        /// <summary>
+        /// 模块里那条「监控项名称」的文字块（开关右侧的 ContentPresenter 内）。
+        /// 量名称与气泡之间到底隔了多少 DIP 只能拿它 —— 量 CheckBox 的外框没用，
+        /// 它是 Stretch 撑满整列的，右沿永远贴着气泡。
+        /// </summary>
+        public System.Windows.Controls.TextBlock MetricNameLabelFor(string key)
+        {
+            var cb = MetricSwitchFor(key);
+            if (cb == null) return null;
+            return FindChild<System.Windows.Controls.TextBlock>(cb);
+        }
+
+        /// <summary>这一项的模块容器（每行 = 开关 + 气泡那一格），量「气泡离模块右沿多远」要用。</summary>
+        public System.Windows.FrameworkElement MetricModuleFor(string key)
+        {
+            System.Windows.Controls.Grid g;
+            return _modules.TryGetValue(key, out g) ? g : null;
         }
 
         /// <summary>模块右侧的名称气泡（时间块也有一枚，只是不弹改名小窗）。</summary>

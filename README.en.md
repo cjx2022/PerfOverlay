@@ -95,9 +95,14 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 - The monitor icons in the overlay-position row were frozen the same way; they now use resource references too.
 - Three more spots used the same pattern (language switch, layout switch, hotkey error state) and were corrected as well.
 
+**Changed**
+
+- Bubbles moved next to their own metric name: they used to stretch to the right edge, leaving only 7 DIP to the next column's switch, so a bubble read like a label for the wrong row. They now have a fixed width and sit left-aligned — closer to their own name, 12 DIP further from the next column.
+
 **Other**
 
 - The theme check now asserts the bubble and position-segment background/text colours in both directions (light→dark and dark→light).
+- The layout check now measures both the name-to-bubble gap and the bubble's distance to the module's right edge, in Chinese and English.
 
 ### v1.2.2 (vs v1.2.1)
 

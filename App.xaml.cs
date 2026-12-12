@@ -1495,6 +1495,50 @@ namespace PerfOverlay
             }
             if (!posSameRow || !posSameW || !posFits) fails++;
 
+            // ---- 名称 ↔ 气泡的间距 ----
+            // 名称靠左、气泡贴右，中间留多少只能量：用 CheckBox 外框量是假的（它 Stretch
+            // 撑满整列，右沿永远贴着气泡），必须取里面那个 TextBlock 的实际右沿。
+            double bubGapMin = double.MaxValue, bubGapMax = double.MinValue;
+            double bubRightMin = double.MaxValue;
+            string gapTight = "", gapLoose = "";
+            foreach (var k in new[] { "fps", "low", "ft", "cpu", "mem", "vram", "gpu", "ct", "gt", "clock" })
+            {
+                var lbl = w.MetricNameLabelFor(k);
+                var bub = w.MetricNameBoxFor(k);
+                var mod = w.MetricModuleFor(k);
+                if (lbl == null || bub == null) continue;
+                double lblLeft = lbl.TranslatePoint(new System.Windows.Point(0, 0), w).X;
+                // 必须按「文本自然宽度」算右沿：CheckBox 是 Stretch，里面的 TextBlock 也跟着
+                // 撑满整列，ActualWidth 拿到的是列宽而不是字形宽度 —— 上一版就是被这个骗了，
+                // 把「FPS」量成 64 DIP，等于假装文字一直顶到气泡。
+                double lblRight = lblLeft + TextWidthDip(lbl.Text ?? "", lbl.FontSize, lbl.FontWeight);
+                double bubLeft = bub.TranslatePoint(new System.Windows.Point(0, 0), w).X;
+                double g = bubLeft - lblRight;
+                if (g < bubGapMin) { bubGapMin = g; gapTight = k + "(" + lbl.Text + ")"; }
+                if (g > bubGapMax) { bubGapMax = g; gapLoose = k + "(" + lbl.Text + ")"; }
+                if (mod != null)
+                {
+                    var mp = mod.TranslatePoint(new System.Windows.Point(0, 0), w);
+                    double rightGap = (mp.X + mod.ActualWidth) - (bubLeft + bub.ActualWidth);
+                    if (rightGap < bubRightMin) bubRightMin = rightGap;
+                }
+            }
+            sb.AppendLine(string.Format("   名称↔气泡   {0:0.0} … {1:0.0} DIP（紧 {2} / 松 {3}）",
+                bubGapMin, bubGapMax, gapTight, gapLoose));
+            // 气泡右沿到模块右沿的距离：这段就是「气泡会不会被读成右边那一列的标签」。
+            // 以前气泡贴右沿，只剩 7 DIP 的列间距，两条内容挤在一起。
+            sb.AppendLine(string.Format("   气泡→右沿  最少 {0:0.0} DIP", bubRightMin));
+            sb.AppendLine(string.Format("   名称↔气泡   {0:0.0} … {1:0.0} DIP（紧 {2} / 松 {3}）",
+                bubGapMin, bubGapMax, gapTight, gapLoose));
+            // 护栏不是审美标准，只拦两种坏结果：
+            //   < 2 —— 名称和气泡粘在一起，气泡的圆角会压到文字；
+            //   右沿 < 10 —— 气泡又贴上右边那一列的选项（还要加上两列之间 7 DIP 的行间距），
+            //   归属会被读错。
+            // 不设上限：名称长短本来就不同，"FT" 后面空 45 DIP 是名字短，不是布局错位。
+            bool bubbleGapOk = bubGapMin >= 2.0 && bubRightMin >= 10.0;
+            if (!bubbleGapOk) fails++;
+            sb.AppendLine("   间距护栏  = " + (bubbleGapOk ? "OK" : "FAIL（粘连 / 右沿太贴）"));
+
             // 屏幕切换段：多屏时必须是「左上」左边的一段，且不压到首枚按钮；
             // 单屏时必须整块隐藏 —— 一枚点了没反应的按钮比没有更糟。
             var segs = w.ScreenSegments();
@@ -1921,11 +1965,18 @@ namespace PerfOverlay
                 if (box != null)
                 {
                     var bp = box.TranslatePoint(new System.Windows.Point(0, 0), w);
-                    // 名称框必须在模块内、且不压到开关
-                    if (bp.X + box.ActualWidth > modRect[i].Right + 0.5 || bp.X < cbPos.X - 0.5)
+                    // 名称框必须在模块内、且不压到开关。
+                    // 容差取「一个半设备像素」而不是 0.5 DIP：Grid 在 UseLayoutRounding 下
+                    // 按设备像素取整 star 列，1.25 DPI 时列总宽会比 ActualWidth 多 0.8 DIP ——
+                    // 那是半像素对齐，肉眼不可见；写死 0.5 会把它误报成十条出格。
+                    // 取 1.5 倍是为了躲开「差值恰好等于 1 像素」时的浮点抖动（215.2+0.8
+                    // 在 double 里是 215.99999，左列报、右列不报，纯属舍入差异）。
+                    double px = 1.5 / (dpi > 0 ? dpi : 1.0);
+                    if (bp.X + box.ActualWidth > modRect[i].Right + px || bp.X < cbPos.X - 0.5)
                     {
                         metInside = false;
-                        tight.Append("名字框出格:").Append(key).Append(' ');
+                        tight.AppendFormat("名字框出格:{0}(框 {1:0.0}..{2:0.0} / 模 {3:0.0}..{4:0.0}) ",
+                            key, bp.X, bp.X + box.ActualWidth, modRect[i].Left, modRect[i].Right);
                     }
                 }
                 if (modRect[i].Left < rects[0].Left - 0.5 || modRect[i].Right > rects[0].Right + 0.5)
