@@ -2127,8 +2127,17 @@ namespace PerfOverlay
             // 英文标题本身就是 "PerfOverlay"，标签再写一遍就成了「PerfOverlay  PerfOverlay v1.0.2」，
             // 看着像同一行渲染了两遍。两种语言都要求标签带版本号。
             var htxt = w.HeaderTexts();
-            bool tagHasVer = htxt[1].IndexOf("v" + Services.UpdateChecker.CurrentVersion,
-                StringComparison.Ordinal) >= 0;
+            // 期望值取**文件版本**（含第四段），不能取 CurrentVersion ——
+            // 1.2.3.1 被截成 "1.2.3" 那次就是拿自己当期望值自证通过的。
+            string fileVer = "";
+            try
+            {
+                fileVer = System.Diagnostics.FileVersionInfo.GetVersionInfo(
+                    System.Reflection.Assembly.GetExecutingAssembly().Location).FileVersion ?? "";
+            }
+            catch (Exception) { }
+            bool tagHasVer = fileVer.Length > 0
+                && htxt[1].IndexOf("v" + fileVer, StringComparison.Ordinal) >= 0;
             bool tagHasName = htxt[1].IndexOf("PerfOverlay", StringComparison.OrdinalIgnoreCase) >= 0;
             bool tagOk = tagHasVer && (L10n.IsEnglish ? !tagHasName : tagHasName);
             if (!tagOk) fails++;

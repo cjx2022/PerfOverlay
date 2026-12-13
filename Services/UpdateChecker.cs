@@ -52,7 +52,7 @@ namespace PerfOverlay.Services
 
         private const string ApiUrl = "https://api.github.com/repos/cjx2022/PerfOverlay/releases/latest";
 
-        /// <summary>当前版本，如 "0.9.2"。取程序集版本，改版本号只改 csproj。</summary>
+        /// <summary>当前版本，如 "0.9.2" 或 "1.2.3.1"。取程序集版本，改版本号只改 csproj。</summary>
         public static string CurrentVersion
         {
             get
@@ -60,7 +60,13 @@ namespace PerfOverlay.Services
                 try
                 {
                     var v = Assembly.GetExecutingAssembly().GetName().Version;
-                    return v == null ? "0.0.0" : string.Format("{0}.{1}.{2}", v.Major, v.Minor, v.Build);
+                    if (v == null) return "0.0.0";
+                    // Revision 非 0 时必须带上第四段：只取三段会把 1.2.3.1 说成 "1.2.3"，
+                    // 于是 Compare(latest="1.2.3.1", current="1.2.3") 永远 > 0 ——
+                    // 更新装成功了却每次都还提示有新版，反复下载、反复重启。
+                    return v.Revision > 0
+                        ? string.Format("{0}.{1}.{2}.{3}", v.Major, v.Minor, v.Build, v.Revision)
+                        : string.Format("{0}.{1}.{2}", v.Major, v.Minor, v.Build);
                 }
                 catch (Exception) { return "0.0.0"; }
             }

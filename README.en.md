@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.3.1 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.3.2 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
@@ -86,6 +86,13 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
 
 ## Changelog
+
+### v1.2.3.2 (vs v1.2.3.1)
+
+**Fixed**
+
+- **The update succeeded but the version label still showed the old number**: the self-reported version only used three segments (`Major.Minor.Build`), reporting `1.2.3.1` as `1.2.3`. The new executable was already in place and running, yet the panel and the About window still showed the old number — and since the update check compares that value against the tag, `1.2.3.1 > 1.2.3` stayed true, so every launch offered the update again and re-downloaded it. The fourth segment is now included whenever it is non-zero.
+- The header version-label check now uses the file version (four segments) as its expectation instead of the current version, which made the check self-confirming.
 
 ### v1.2.3.1 (vs v1.2.3)
 
