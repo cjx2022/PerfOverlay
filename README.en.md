@@ -91,11 +91,9 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 
 **Fixed**
 
-- **The control panel could stop opening after long fullscreen sessions**: the topmost guard called the undocumented `SetWindowBand` every 250 ms to push the overlay into the system-tools band. That call requires UIAccess — available to neither normal nor administrator tokens — so it always failed with access denied, yet **each failed call still leaked one USER object**. During fullscreen games this meant a steady +4 per second, roughly 4800 per 20-minute match; once a process reaches its 10000-object limit the window manager refuses any new handle, the panel can no longer be created and the process crashes. Two consecutive failed raises now trip a circuit breaker and the API is no longer called for the rest of the process.
-- Measured with the new `--band-leak` probe (200 rounds): raw calls → USER **+200**; after the breaker, 200 calls through the same entry point → only **2** real calls, USER **+2**; 200 topmost re-asserts on a visible window → **Δ-1**, ruling out `SetWindowPos`.
-- Opening the panel before the overlay exists (probes, or a tray/hotkey click during early startup) threw a null reference exception; it now returns early and logs a line.
-- **The update succeeded but the version label still showed the old number**: the self-reported version only used three segments (`Major.Minor.Build`), reporting `1.2.3.1` as `1.2.3`. The new executable was already in place and running, yet the panel and the About window still showed the old number — and since the update check compares that value against the tag, `1.2.3.1 > 1.2.3` stayed true, so every launch offered the update again. The fourth segment is now included whenever it is non-zero.
-- The header version-label check now uses the file version (four segments) as its expectation instead of the current version, which made the check self-confirming.
+- **The control panel could stop opening after long fullscreen sessions**: the topmost guard called an API that requires a privilege this process cannot obtain, every 250 ms. Each failed call still consumed a system handle — about 4 per second during fullscreen games — until the window-manager limit was hit and no new handle could be created, so the panel stopped opening and the process crashed. The API is now disabled after its first failure.
+- Opening the panel before the overlay exists threw a null reference exception; it now returns early.
+- **The update installed, but the version label still showed the old number** and the update was offered again on every launch; the fourth segment is now displayed too.
 
 ### v1.2.3 (vs v1.2.2)
 
