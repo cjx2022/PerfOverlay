@@ -128,8 +128,9 @@ namespace PerfOverlay
         }
 
         /// <summary>
-        /// 常规运行记录。默认**写盘**（%TEMP%\perfoverlay-error.log，256 KB 封顶轮转）：
-        /// 帧数 N/A、接管失败这类问题事后只能靠它定案。--no-diag 可关。
+        /// 常规运行记录。默认**写盘**（%TEMP%\perfoverlay-error.log）：帧数 N/A、
+        /// 接管失败这类问题事后只能靠它定案。--no-diag 可关。
+        /// 轮转规则集中在 LogFile：按天切分、单份 4 MB 上限、只留最近 3 份。
         /// </summary>
         private static void LogInfo(string stage, string message)
         {
@@ -145,24 +146,15 @@ namespace PerfOverlay
         /// </summary>
         private static readonly System.Diagnostics.Stopwatch _boot = System.Diagnostics.Stopwatch.StartNew();
 
-        private const long LogMaxBytes = 256 * 1024;
+        private static readonly string ErrorLogPath =
+            Path.Combine(Path.GetTempPath(), "perfoverlay-error.log");
 
         private static void WriteLog(string level, string stage, string body)
         {
-            try
-            {
-                string path = Path.Combine(Path.GetTempPath(), "perfoverlay-error.log");
-                // 日志必须封顶：一个常驻进程反复报错会把磁盘写满
-                var fi = new FileInfo(path);
-                if (fi.Exists && fi.Length > LogMaxBytes)
-                {
-                    try { File.Delete(path); } catch (Exception) { }
-                }
-                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" + level + "][" + stage + "] "
-                              + body + Environment.NewLine;
-                File.AppendAllText(path, line);
-            }
-            catch (Exception) { }
+            // 早先是「超 256 KB 整份删除」，崩在最需要历史的时候把历史删了（见 LogFile 注释）。
+            LogFile.Append(ErrorLogPath,
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" + level + "][" + stage + "] "
+                + body + Environment.NewLine);
         }
 
         private void StartupCore(StartupEventArgs e)
@@ -200,6 +192,13 @@ namespace PerfOverlay
             if (HasArg(e.Args, "--update-probe"))
             {
                 Shutdown(UpdateProbe.Run());
+                return;
+            }
+
+            // ---- 日志轮转自检：临时目录里造跨天 / 超限 / 超额三种情形，验切分与保留策略 ----
+            if (HasArg(e.Args, "--log-rotate-test"))
+            {
+                Shutdown(LogRotateProbe.Run());
                 return;
             }
 
@@ -565,7 +564,12 @@ namespace PerfOverlay
 
             // 更新后 exe 换了文件名，开机启动的 Run 值仍指着旧路径 —— 不重指，用户会以为自启还开着。
             // 只在值本来就存在时才改，不替用户新开自启。
-            if (StartupHelper.RepointIfNeeded())
+            //
+            // 两个例外（都实测踩过）：
+            //   · 诊断探针：跑一次 --handle-probe，Run 值就被改到 bin\Release\net48，
+            //     下次开机启动的反而是那个随时会被编译覆盖的构建产物；
+            //   · 开发构建：bin\Debug / bin\Release 下的 exe 同理，不该写进用户的启动项。
+            if (!IsProbeRun(e.Args) && !IsDevBuildPath() && StartupHelper.RepointIfNeeded())
                 LogInfo("Startup", "开机启动项已重指到当前 exe（更新改了文件名）");
 
             _settings = SettingsStore.Load();
@@ -604,6 +608,16 @@ namespace PerfOverlay
                 string cs = ArgValue(e.Args, "--handle-cycle");
                 if (!string.IsNullOrEmpty(cs)) { int.TryParse(cs, out rounds); if (rounds <= 0) rounds = 500; }
                 Shutdown(RunTrayIconCycle(rounds));
+                return;
+            }
+
+            // ---- 泄漏路径分离探针：静置不涨、交互才涨，那就把每类交互分开量 ----
+            if (HasArg(e.Args, "--leak-paths"))
+            {
+                int rounds = 60;
+                string lr = ArgValue(e.Args, "--leak-paths");
+                if (!string.IsNullOrEmpty(lr)) { int.TryParse(lr, out rounds); if (rounds <= 0) rounds = 60; }
+                Shutdown(RunLeakPaths(rounds));
                 return;
             }
 
@@ -723,6 +737,10 @@ namespace PerfOverlay
             // 下次能在到顶之前就看出「哪一类对象在涨、涨多快」。--no-diag 可关。
             if (_diagnostic)
             {
+                // 启动时先清一次超期归档：进程可能隔了好几天才开，光靠写入时轮转，
+                // 那些四五天前的旧档会一直躺在 %TEMP% 里。
+                Services.LogFile.PruneExisting(ErrorLogPath);
+                Services.LogFile.PruneExisting(Services.HandleWatch.LogPath);
                 Services.HandleWatch.Log("boot", Services.HandleWatch.Format(Services.HandleWatch.Capture()));
                 Services.HandleWatch.StartBackground(60, 8000);
             }
@@ -2694,7 +2712,8 @@ namespace PerfOverlay
                 "--selftest", "--measure", "--measure-settings", "--screen-audit", "--shot", "--live-shot",
                 "--readme-shot", "--menu-shot", "--window-audit", "--theme-probe", "--align",
                 "--tray-menu", "--tray-icon-test", "--hotkey-test", "--latency-test",
-                "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay"
+                "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay",
+                "--log-rotate-test"
             };
             foreach (var a in args)
             {
@@ -4059,6 +4078,7 @@ namespace PerfOverlay
                 || HasArg(args, "--latency-test")
                 || HasArg(args, "--replay")
                 || HasArg(args, "--update-probe")
+                || HasArg(args, "--log-rotate-test")
                 || HasArg(args, "--update-download-test")
                 || HasArg(args, "--update-apply-test")
                 || HasArg(args, "--repoint-probe")
@@ -4811,6 +4831,234 @@ namespace PerfOverlay
         }
 
         /// <summary>
+        /// 泄漏路径分离探针（v1.2.4）：v1.2.2 修了托盘缩放帧，USER 10000 却又复现了一次。
+        /// 实测静置一分钟 USER 只从 71 到 93（启动预热），此后不再涨 —— 说明泄漏挂在某种交互上。
+        /// 那就把五类交互分开跑，各自报增量，谁线性涨谁就是元凶：
+        ///   组1 打开/关闭设置面板（崩溃现场就是「打开控制面板」）
+        ///   组2 主题字典替换（深浅交替）
+        ///   组3 托盘菜单整份重建（切语言的路径）
+        ///   组4 浮窗每秒刷新（UpdateMetrics，常驻期间最频繁的动作）
+        ///   组5 托盘图标幂等轮询（2 秒一次的 RefreshTrayIcon）
+        /// </summary>
+        private int RunLeakPaths(int rounds)
+        {
+            if (rounds <= 0) rounds = 60;
+            var sb = new StringBuilder();
+            sb.AppendLine("泄漏路径分离探针 rounds=" + rounds);
+            sb.AppendLine("起始 " + Services.HandleWatch.Format(Services.HandleWatch.Capture()));
+
+            Func<Services.HandleWatch.Sample> snap = delegate
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                return Services.HandleWatch.Capture();
+            };
+
+            // ---- 组1：面板 Show / Hide ----
+            var b1 = snap();
+            try
+            {
+                var w = new SettingsWindow { ShowActivated = false, Opacity = 0 };
+                w.Bind(new AppSettings());
+                for (int i = 0; i < rounds; i++)
+                {
+                    w.Show();
+                    w.UpdateLayout();
+                    w.Hide();
+                }
+                w.CloseForShutdown();
+            }
+            catch (Exception ex) { sb.AppendLine("  组1异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a1 = snap();
+            sb.AppendLine("组1 面板开关   USER " + b1.User + " → " + a1.User + " (Δ" + (a1.User - b1.User) + ") 期望≈0");
+
+            // ---- 组2：主题字典替换 ----
+            var b2 = a1;
+            try
+            {
+                for (int i = 0; i < rounds; i++)
+                    ThemeManager.Apply((i % 2 == 0) ? ThemeManager.Dark : ThemeManager.Light);
+            }
+            catch (Exception ex) { sb.AppendLine("  组2异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a2 = snap();
+            sb.AppendLine("组2 主题替换   USER " + b2.User + " → " + a2.User + " (Δ" + (a2.User - b2.User) + ") 期望≈0");
+
+            // ---- 组3：托盘菜单整份重建 ----
+            var b3 = a2;
+            try
+            {
+                if (_settings == null) _settings = new AppSettings();
+                if (_tray == null)
+                {
+                    _tray = new Forms.NotifyIcon();
+                    LoadTrayIcons();
+                }
+                for (int i = 0; i < rounds; i++) BuildTrayMenu();
+            }
+            catch (Exception ex) { sb.AppendLine("  组3异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a3 = snap();
+            sb.AppendLine("组3 菜单重建   USER " + b3.User + " → " + a3.User + " (Δ" + (a3.User - b3.User) + ") 期望≈0");
+
+            // ---- 组4：浮窗每秒刷新 ----
+            var b4 = a3;
+            try
+            {
+                var s = new AppSettings
+                {
+                    ShowCpu = true, ShowMemory = true, ShowFps = true, ShowLowFps = true,
+                    ShowVram = true, ShowClock = true, ShowGpu = true, ShowCpuTemp = true,
+                    ShowGpuTemp = true, ShowFrameTime = true, ShowLabels = true, ShowOutline = true
+                };
+                var ov = new OverlayWindow { ShowActivated = false, Opacity = 0 };
+                ov.ApplySettings(s, true);
+                ov.Show();
+                for (int i = 0; i < rounds; i++)
+                {
+                    ov.UpdateMetrics(new MetricsSnapshot
+                    {
+                        CpuOk = true, CpuPercent = 20 + (i % 30),
+                        MemoryPercent = 60, MemoryUsed = 10UL << 30, MemoryTotal = 16UL << 30,
+                        FpsOk = true, Fps = 100 + (i % 60), LowFps = 80, FrameCount = 6000,
+                        TargetProcess = "probe.exe",
+                        VramOk = true, VramPercent = 40, VramUsed = 3UL << 30, VramBudget = 8UL << 30,
+                        GpuOk = true, GpuPercent = 70,
+                        TempCpuOk = true, TempCpuC = 60 + (i % 15),
+                        TempGpuOk = true, TempGpuC = 65,
+                        FrameTimeOk = true, FrameTimeMs = 6.9, FrameTimeP95Ms = 9.4, FrameTimeSamples = 144,
+                        ClockText = "21:47"
+                    });
+                    ov.UpdateLayout();
+                }
+                ov.Close();
+            }
+            catch (Exception ex) { sb.AppendLine("  组4异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a4 = snap();
+            sb.AppendLine("组4 浮窗刷新   USER " + b4.User + " → " + a4.User + " (Δ" + (a4.User - b4.User) + ") 期望≈0");
+
+            // ---- 组5：托盘图标幂等轮询 ----
+            var b5 = a4;
+            try
+            {
+                for (int i = 0; i < rounds; i++) RefreshTrayIcon();
+            }
+            catch (Exception ex) { sb.AppendLine("  组5异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a5 = snap();
+            sb.AppendLine("组5 图标轮询   USER " + b5.User + " → " + a5.User + " (Δ" + (a5.User - b5.User) + ") 期望≈0");
+
+            // ---- 组6：托盘图标「真实挂载」循环 ----
+            // 组5 只跑幂等判断，压根没走 ApplyTrayIcon；组3/4 的 NotifyIcon 也从未 Visible。
+            // 真实路径是 Visible=false → 换 Icon → Visible=true，每轮 NIM_DELETE + NIM_ADD。
+            // 这条才是「每 2 秒漏 1 个」最可能的现场，必须单独量。
+            var b6 = a5;
+            try
+            {
+                if (_tray == null)
+                {
+                    _tray = new Forms.NotifyIcon();
+                    LoadTrayIcons();
+                }
+                ApplyTrayIcon(_trayIconLight, false, true);
+                _tray.Visible = true;
+                for (int i = 0; i < rounds; i++)
+                {
+                    bool dark = (i % 2) == 1;
+                    ApplyTrayIcon(dark ? _trayIconDark : _trayIconLight, dark, true);
+                }
+            }
+            catch (Exception ex) { sb.AppendLine("  组6异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a6 = snap();
+            sb.AppendLine("组6 图标真实挂载 USER " + b6.User + " → " + a6.User + " (Δ" + (a6.User - b6.User) + ") ← 关键");
+
+            // ---- 组7：置顶守护重申 ----
+            // 250ms 一次 FindTopmostGuard 的 Tick 里会调 SetWindowPos×2 + SetWindowLong + SetWindowBand。
+            // 长时间全屏/被任务栏压住时这条路会跑满频率，是「静置不涨、真实运行涨」里
+            // 最可能的漏洞：探针要能证明这些调用本身建不建 USER 对象。
+            var b7 = a6;
+            try
+            {
+                var s7 = new AppSettings { ShowFps = true, ShowLabels = true };
+                var ov7 = new OverlayWindow { ShowActivated = false, Opacity = 0 };
+                ov7.ApplySettings(s7, true);
+                ov7.Show();
+                var hwnd7 = new System.Windows.Interop.WindowInteropHelper(ov7).Handle;
+                TopmostGuard.Attach(hwnd7);
+                TopmostGuard.Suspend();      // 只量显式重申，不叠加 250ms 定时器
+                for (int i = 0; i < rounds * 4; i++) TopmostGuard.ForceReassert();
+                TopmostGuard.Detach();
+                ov7.Close();
+            }
+            catch (Exception ex) { sb.AppendLine("  组7异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a7 = snap();
+            sb.AppendLine("组7 置顶重申   USER " + b7.User + " → " + a7.User + " (Δ" + (a7.User - b7.User) + ")  共 " + (rounds * 4) + " 次");
+
+            // ---- 组8：真实组合 ----
+            // 前面几组都是「单条路径 + Opacity=0 + 无定时器」。真实进程里三件事叠在一起：
+            // 浮窗真显示（DWM 合成）、TopmostGuard 250ms 定时器在转、指标每秒刷新。
+            // 单条都不漏不代表组合不漏，所以让它们真的同时跑一会儿。
+            var b8 = a7;
+            int ticks8 = 0;
+            try
+            {
+                var s8 = new AppSettings
+                {
+                    ShowCpu = true, ShowMemory = true, ShowFps = true, ShowLowFps = true,
+                    ShowVram = true, ShowClock = true, ShowGpu = true, ShowCpuTemp = true,
+                    ShowGpuTemp = true, ShowFrameTime = true, ShowLabels = true, ShowOutline = true,
+                    OverlayVisible = true
+                };
+                var ov8 = new OverlayWindow();
+                ov8.ApplySettings(s8, true);
+                ov8.Left = -4000;              // 屏幕外，别干扰正在用机器的人
+                ov8.Top = 120;
+                ov8.Show();
+                var h8 = new System.Windows.Interop.WindowInteropHelper(ov8).Handle;
+                TopmostGuard.Attach(h8);
+
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                var t8 = new System.Windows.Threading.DispatcherTimer(
+                    System.Windows.Threading.DispatcherPriority.Normal)
+                {
+                    Interval = TimeSpan.FromMilliseconds(250)
+                };
+                t8.Tick += delegate
+                {
+                    ticks8++;
+                    ov8.UpdateMetrics(new MetricsSnapshot
+                    {
+                        CpuOk = true, CpuPercent = 20 + (ticks8 % 30),
+                        MemoryPercent = 60, MemoryUsed = 10UL << 30, MemoryTotal = 16UL << 30,
+                        FpsOk = true, Fps = 100 + (ticks8 % 60), LowFps = 80, FrameCount = 6000,
+                        TargetProcess = "probe.exe",
+                        VramOk = true, VramPercent = 40, VramUsed = 3UL << 30, VramBudget = 8UL << 30,
+                        GpuOk = true, GpuPercent = 70,
+                        TempCpuOk = true, TempCpuC = 60 + (ticks8 % 15),
+                        TempGpuOk = true, TempGpuC = 65,
+                        FrameTimeOk = true, FrameTimeMs = 6.9, FrameTimeP95Ms = 9.4, FrameTimeSamples = 144,
+                        ClockText = "21:47"
+                    });
+                    if (ticks8 >= rounds * 4)
+                    {
+                        t8.Stop();
+                        frame.Continue = false;
+                    }
+                };
+                t8.Start();
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                TopmostGuard.Detach();
+                ov8.Close();
+            }
+            catch (Exception ex) { sb.AppendLine("  组8异常 " + ex.GetType().Name + ": " + ex.Message); }
+            var a8 = snap();
+            sb.AppendLine("组8 真实组合   USER " + b8.User + " → " + a8.User + " (Δ" + (a8.User - b8.User) + ")  共 " + ticks8 + " tick（含 250ms 置顶守护）");
+
+            sb.AppendLine("SUMMARY: 见各组 Δ，只有「线性涨 ≈ rounds」的那组是泄漏源");
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-leak-paths.txt"), sb.ToString()); } catch (Exception) { }
+            try { Console.WriteLine(sb.ToString()); } catch (Exception) { }
+            return 0;
+        }
+
+        /// <summary>
         /// 托盘缩放帧循环探针（v1.2.2）：用一个临时 NotifyIcon，反复调用与
         /// ApplyTrayIcon 完全相同的「new Icon(src,w,h) → 换上 → 释放旧 owned 帧」序列，
         /// 采样 USER 句柄。修复前每轮漏 1 个 HICON，修复后应恒定。
@@ -4888,6 +5136,42 @@ namespace PerfOverlay
         /// 在部分机器上收不到），表现就是「图标不跟随」。
         /// 所以另起一个 2 秒轮询兜底——读一个注册表值而已，代价可以忽略。
         /// </summary>
+        /// <summary>
+        /// 本次是不是诊断探针。探针只「借用」启动流程，不能顺手改用户的机器状态 ——
+        /// 实测踩过：跑一次 --handle-probe，开机自启的 Run 值就从用户目录被改到
+        /// bin\Release\net48，下次开机起的反而是那个随时会被编译覆盖的产物。
+        /// 判据取白名单：只有真实运行会带的参数才算「正常启动」，其余 --xxx 一律当探针。
+        /// </summary>
+        private static bool IsProbeRun(string[] args)
+        {
+            if (args == null) return false;
+            string[] real = { "--startup", "--updated", "--takeover", "--force-takeover",
+                              "--noelevate", "--diag", "--local" };
+            foreach (var a in args)
+            {
+                if (string.IsNullOrEmpty(a) || a.Length < 2 || a[0] != '-' || a[1] != '-') continue;
+                bool known = false;
+                foreach (var r in real)
+                {
+                    if (string.Equals(a, r, StringComparison.OrdinalIgnoreCase)) { known = true; break; }
+                }
+                if (!known) return true;
+            }
+            return false;
+        }
+
+        /// <summary>是否在开发构建目录（bin\Debug / bin\Release）里跑 —— 这种 exe 不该写进开机自启。</summary>
+        private static bool IsDevBuildPath()
+        {
+            try
+            {
+                string p = System.Reflection.Assembly.GetExecutingAssembly().Location ?? "";
+                return p.IndexOf(@"\bin\Debug\", StringComparison.OrdinalIgnoreCase) >= 0
+                    || p.IndexOf(@"\bin\Release\", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch (Exception) { return false; }
+        }
+
         private void HookSystemTheme()
         {
             try { Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged; }

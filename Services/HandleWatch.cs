@@ -97,22 +97,16 @@ namespace PerfOverlay.Services
                                  s.User, s.Gdi, s.Kernel, s.Hwnd, s.TopClasses);
         }
 
-        /// <summary>写一行到独立日志（不跟 error.log 抢，避免被 191 条报错刷掉）。</summary>
+        /// <summary>写一行到独立日志（不跟 error.log 抢，避免被成片的报错刷掉）。</summary>
         public static void Log(string stage, string msg)
         {
-            try
-            {
-                string path = Path.Combine(Path.GetTempPath(), "perfoverlay-handles.log");
-                var fi = new FileInfo(path);
-                if (fi.Exists && fi.Length > 262144)
-                {
-                    try { File.Delete(path); } catch (Exception) { }
-                }
-                File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
-                    + " [" + stage + "] " + msg + Environment.NewLine);
-            }
-            catch (Exception) { }
+            LogFile.Append(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                + " [" + stage + "] " + msg + Environment.NewLine);
         }
+
+        /// <summary>句柄日志路径。</summary>
+        public static readonly string LogPath =
+            Path.Combine(Path.GetTempPath(), "perfoverlay-handles.log");
 
         /// <summary>
         /// 常驻监控：每 intervalSec 秒采样一次。用 Thread.Sleep 而不是 DispatcherTimer ——

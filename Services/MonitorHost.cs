@@ -297,17 +297,11 @@ namespace PerfOverlay.Services
             // 显存 probe 建立一次对象，之后只轮询
             Gpu.Initialize();
 
-            // 帧诊断日志超过 512 KB 就重开，避免长期运行无限增长
+            // 帧诊断日志：同样交给 LogFile 轮转（按天切分、单份 4 MB、只留 3 份）。
+            // 早先是「超 512 KB 就删」，跟 error.log 犯的是同一个毛病 ——
+            // 帧数掉零往往要回看几小时前的采集现场，删了就只能等下次复现。
             _frameDiagPath = Path.Combine(Path.GetTempPath(), "perfoverlay-frames.log");
-            if (Diagnostic)
-            {
-                try
-                {
-                    if (File.Exists(_frameDiagPath) && new FileInfo(_frameDiagPath).Length > 512 * 1024)
-                        File.Delete(_frameDiagPath);
-                }
-                catch (Exception) { }
-            }
+            if (Diagnostic) LogFile.PruneExisting(_frameDiagPath);
 
             // 权限够才启动 PresentMon：否则子进程会立刻报 access denied 并刷屏
             if (Frames.PresentMonFound && PrivilegeHelper.CanCaptureFrames)
@@ -812,17 +806,14 @@ namespace PerfOverlay.Services
         private void Diag(string stage, string message)
         {
             if (!Diagnostic) return;
-            try
-            {
-                string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "perfoverlay-error.log");
-                var fi = new System.IO.FileInfo(path);
-                if (fi.Exists && fi.Length > 256 * 1024) { try { System.IO.File.Delete(path); } catch (Exception) { } }
-                System.IO.File.AppendAllText(path,
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [INF][" + stage + "] " + message
-                    + Environment.NewLine);
-            }
-            catch (Exception) { }
+            LogFile.Append(ErrorLogPath,
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [INF][" + stage + "] " + message
+                + Environment.NewLine);
         }
+
+        /// <summary>本流写 error.log 的固定路径（与 App 侧同一份，轮转由 LogFile 统一负责）。</summary>
+        private static readonly string ErrorLogPath =
+            System.IO.Path.Combine(System.IO.Path.GetTempPath(), "perfoverlay-error.log");
 
         /// <summary>
         /// 读数冻结监控（每一路一个）。
@@ -1133,7 +1124,7 @@ namespace PerfOverlay.Services
                     snap.FpsMessage, Frames.LastError, Frames.StderrText, Frames.QueueStat, ft,
                     _health, _recoverCount, _recoverFails);
 
-                File.AppendAllText(_frameDiagPath, line + Environment.NewLine);
+                LogFile.Append(_frameDiagPath, line + Environment.NewLine);
             }
             catch (Exception) { }
         }
