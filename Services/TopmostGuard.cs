@@ -302,6 +302,24 @@ namespace PerfOverlay.Services
         private static bool _bandProbed;
         private static bool _bandRaised;
 
+        /// <summary>
+        /// 熔断：同一进程里连续两次抬 band 都没生效，就别再调了。
+        ///
+        /// **为什么必须有**：SetWindowBand 要 UIAccess 才有效，普通权限、甚至管理员权限都拿不到，
+        /// 于是 <see cref="_bandRaised"/> 永远是 false、每 250ms 的 tick 都会重试。而每次调用会
+        /// 泄漏一个 USER 对象（2026-12-13 实测：全屏游戏期间 USER 稳定 +4/秒，一局 20 分钟
+        /// 涨约 4800，两局打到 10000 上限就崩）。熔断后速率归零，且行为上更合理 ——
+        /// 对一个注定失败的未文档化接口每秒试 4 次本来就没意义。
+        /// </summary>
+        private static int _bandFailStreak;
+        private static bool _bandDisabled;
+
+        /// <summary>真正调过 SetWindowBand 的次数（探针用它证明熔断生效）。</summary>
+        public static int BandAttemptCount { get; private set; }
+
+        /// <summary>是否已经熔断。诊断与探针用。</summary>
+        public static bool BandDisabled { get { return _bandDisabled; } }
+
         private static void ProbeBandApi()
         {
             if (_bandProbed) return;
@@ -325,8 +343,10 @@ namespace PerfOverlay.Services
             ProbeBandApi();
             if (_setBand == null) { BandStatus = "系统无此接口"; return; }
             if (band == BandSystemTools && _bandRaised) return;   // 已经抬上去了，别每轮重设
+            if (_bandDisabled) return;                            // 熔断过，本进程不再调用（见 _bandDisabled 注释）
             try
             {
+                BandAttemptCount++;
                 bool ok = _setBand(hwnd, hwnd, band);
                 uint back = 0;
                 bool readOk = _getBand != null && _getBand(hwnd, out back);
@@ -337,9 +357,29 @@ namespace PerfOverlay.Services
 
                 // 只有「回读到的值就是目标 band」才算真的抬上去了
                 _bandRaised = ok && readOk && back == band;
+
+                if (_bandRaised) { _bandFailStreak = 0; }
+                else if (++_bandFailStreak >= 2)
+                {
+                    _bandDisabled = true;
+                    BandStatus = "不可用（已熔断，本进程不再尝试：" + BandStatus + "）";
+                }
             }
             catch (Exception ex) { BandStatus = "异常 " + ex.GetType().Name; }
         }
+
+        /// <summary>
+        /// 探针专用：绕过熔断与「已抬起」判断，直调一次未文档化接口。
+        /// 存在的意义是量「每调一次漏几个 USER 对象」这条事实 —— 不绕过熔断就量不出来。
+        /// </summary>
+        internal static bool RawBandCall(IntPtr hwnd, uint band)
+        {
+            ProbeBandApi();
+            return _setBand != null && _setBand(hwnd, hwnd, band);
+        }
+
+        /// <summary>探针专用：走正常入口抬一次 band（会被熔断拦住）。</summary>
+        internal static void RaiseBandForProbe(IntPtr hwnd) { SetBand(hwnd, BandSystemTools); }
 
         /// <summary>
         /// 系统级「是否全屏」判定。Windows 用同一套状态决定要不要弹通知：

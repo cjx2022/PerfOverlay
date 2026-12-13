@@ -621,6 +621,16 @@ namespace PerfOverlay
                 return;
             }
 
+            // ---- band 泄漏探针：确认 SetWindowBand 是漏点，并验收熔断 ----
+            if (HasArg(e.Args, "--band-leak"))
+            {
+                int rounds = 200;
+                string br = ArgValue(e.Args, "--band-leak");
+                if (!string.IsNullOrEmpty(br)) { int.TryParse(br, out rounds); if (rounds <= 0) rounds = 200; }
+                Shutdown(RunBandLeakProbe(rounds));
+                return;
+            }
+
             // ---- 句柄泄漏定位探针：分离测 Icon / 面板 / 托盘各自的 USER 句柄增量 ----
             if (HasArg(e.Args, "--handle-probe"))
             {
@@ -4079,6 +4089,7 @@ namespace PerfOverlay
                 || HasArg(args, "--replay")
                 || HasArg(args, "--update-probe")
                 || HasArg(args, "--log-rotate-test")
+                || HasArg(args, "--band-leak")
                 || HasArg(args, "--update-download-test")
                 || HasArg(args, "--update-apply-test")
                 || HasArg(args, "--repoint-probe")
@@ -4250,6 +4261,14 @@ namespace PerfOverlay
 
         private void ShowSettingsCore(bool silent)
         {
+            // 浮窗还没建起来（无窗探针、或启动早期被托盘/热键抢先触发）时，
+            // 下面每一行都要用 _overlay，直接进来就是一个 NRE。早退回一条日志更老实。
+            if (_overlay == null)
+            {
+                LogInfo("ShowSettings", "浮窗未建立，忽略本次打开面板请求");
+                return;
+            }
+
             if (_settingsWin == null)
             {
                 _settingsWin = new SettingsWindow();
@@ -5054,6 +5073,85 @@ namespace PerfOverlay
 
             sb.AppendLine("SUMMARY: 见各组 Δ，只有「线性涨 ≈ rounds」的那组是泄漏源");
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-leak-paths.txt"), sb.ToString()); } catch (Exception) { }
+            try { Console.WriteLine(sb.ToString()); } catch (Exception) { }
+            return 0;
+        }
+
+        /// <summary>
+        /// band 泄漏探针（v1.2.3.1）。三组各答一个问题：
+        ///   组1 裸调 SetWindowBand ×N 漏不漏 USER —— 这是「全屏游戏期间 +4/秒」的来源验证
+        ///   组2 经 SetBand 入口 ×N：熔断后实际调用应 ≤2 次、USER Δ 应 ≤2
+        ///   组3 在真正参与 DWM 合成的可见窗上跑 EnsureTopmost ×N（老组7 是 Opacity=0，
+        ///       没走合成，条件不足），用来排除 SetWindowPos 才是漏点
+        /// </summary>
+        private int RunBandLeakProbe(int rounds)
+        {
+            if (rounds <= 0) rounds = 200;
+            var sb = new StringBuilder();
+            sb.AppendLine("band 泄漏探针 rounds=" + rounds);
+            sb.AppendLine("起始 " + Services.HandleWatch.Format(Services.HandleWatch.Capture()));
+
+            Func<Services.HandleWatch.Sample> snap = delegate
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                return Services.HandleWatch.Capture();
+            };
+
+            var ov = new OverlayWindow();
+            try
+            {
+                ov.ApplySettings(new AppSettings
+                {
+                    ShowCpu = true, ShowMemory = true, ShowLabels = true, ShowOutline = true
+                }, true);
+                ov.Left = -4000;            // 屏幕外：不挡人、不抢焦点
+                ov.Top = 120;
+                ov.ShowActivated = false;
+                ov.Show();
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(ov).Handle;
+                System.Threading.Thread.Sleep(400);   // 等 DWM 合成一帧
+
+                // ---- 组1：裸调 ----
+                var b1 = snap();
+                int ok1 = 0;
+                for (int i = 0; i < rounds; i++) if (TopmostGuard.RawBandCall(hwnd, 14)) ok1++;
+                var a1 = snap();
+                int d1 = (int)a1.User - (int)b1.User;
+                sb.AppendLine("组1 直调 SetWindowBand×" + rounds + "（返回成功 " + ok1 + "）USER " + b1.User
+                    + " → " + a1.User + " (Δ" + d1 + ") 期望>0 ← 漏点确认");
+
+                // ---- 组2：经入口，验熔断 ----
+                int before = TopmostGuard.BandAttemptCount;
+                var b2 = snap();
+                for (int i = 0; i < rounds; i++) TopmostGuard.RaiseBandForProbe(hwnd);
+                var a2 = snap();
+                int calls = TopmostGuard.BandAttemptCount - before;
+                int d2 = (int)a2.User - (int)b2.User;
+                sb.AppendLine("组2 经 SetBand 入口×" + rounds + " 实际调用 " + calls + " 次  USER " + b2.User
+                    + " → " + a2.User + " (Δ" + d2 + ") 熔断=" + TopmostGuard.BandDisabled
+                    + " 期望 调用≤2 / Δ≤2");
+
+                // ---- 组3：可见窗上的置顶重申 ----
+                var b3 = a2;
+                TopmostGuard.Attach(hwnd);
+                TopmostGuard.Suspend();     // 只量显式重申，不让 250ms 定时器混进来
+                for (int i = 0; i < rounds; i++) TopmostGuard.ForceReassert();
+                TopmostGuard.Detach();
+                var a3 = snap();
+                int d3 = (int)a3.User - (int)b3.User;
+                sb.AppendLine("组3 可见窗 EnsureTopmost×" + rounds + " USER " + b3.User + " → " + a3.User
+                    + " (Δ" + d3 + ") 期望≈0 ← 排除 SetWindowPos");
+
+                sb.AppendLine("BandStatus: " + TopmostGuard.BandStatus);
+                bool pass = d1 > 0 && calls <= 2 && d2 <= 2 && d3 <= 2;
+                sb.AppendLine("RESULT: " + (pass ? "OK" : "FAIL"));
+            }
+            catch (Exception ex) { sb.AppendLine("探针异常 " + ex.GetType().Name + ": " + ex.Message); sb.AppendLine("RESULT: FAIL"); }
+            finally { try { ov.Close(); } catch (Exception) { } }
+
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-band-leak.txt"), sb.ToString()); } catch (Exception) { }
             try { Console.WriteLine(sb.ToString()); } catch (Exception) { }
             return 0;
         }

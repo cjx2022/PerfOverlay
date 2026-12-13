@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.3 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.3.1 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
@@ -86,6 +86,14 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
 
 ## Changelog
+
+### v1.2.3.1 (vs v1.2.3)
+
+**Fixed**
+
+- **The control panel could stop opening after long fullscreen sessions**: the topmost guard called the undocumented `SetWindowBand` every 250 ms to push the overlay into the system-tools band. That call requires UIAccess — available to neither normal nor administrator tokens — so it always failed with access denied, yet **each failed call still leaked one USER object**. During fullscreen games this meant a steady +4 per second, roughly 4800 per 20-minute match; once a process reaches its 10000-object limit the window manager refuses any new handle, the panel can no longer be created and the process crashes. Two consecutive failed raises now trip a circuit breaker and the API is no longer called for the rest of the process.
+- Measured with the new `--band-leak` probe (200 rounds): raw calls → USER **+200**; after the breaker, 200 calls through the same entry point → only **2** real calls, USER **+2**; 200 topmost re-asserts on a visible window → **Δ-1**, ruling out `SetWindowPos`.
+- Opening the panel before the overlay exists (probes, or a tray/hotkey click during early startup) threw a null reference exception; it now returns early and logs a line.
 
 ### v1.2.3 (vs v1.2.2)
 
