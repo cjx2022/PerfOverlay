@@ -26,9 +26,6 @@ namespace PerfOverlay.Views
         /// <summary>拖动起点：窗口物理矩形。</summary>
         private System.Drawing.Rectangle _dragRect;
 
-        /// <summary>主屏缩放比。浮窗的**物理**尺寸以它为基准（见 SizeRatio）。</summary>
-        private double _refScale;
-
         /// <summary>最近一次读数：换屏重建会把文字刷回占位符，重建完立刻回填，避免闪一下 N/A。</summary>
         private MetricsSnapshot _lastSnap;
 

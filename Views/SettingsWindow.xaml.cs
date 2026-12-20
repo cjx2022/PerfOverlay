@@ -14,7 +14,6 @@ namespace PerfOverlay.Views
         // 必须是 true：XAML 解析期 SldOpacity 设 Maximum 就会触发 ValueChanged，
         // 那一刻其它控件还没构造出来，Collect() 必然 NRE。
         private bool _loading = true;
-        private bool _allowClose;
         /// <summary>浮窗此刻是否可见。托盘开关的可用性由它决定（互斥约束）。
         /// 默认 true：面板被单独构造（探针、配图）时不能一上来就是灰的。</summary>
         private bool _overlayVisible = true;
@@ -113,6 +112,7 @@ namespace PerfOverlay.Views
             // 切换语言时按钮宽度不变，用户点「中/Eng」才不会有整排按钮平移的跳动。
             LockFooterWidths();
             LockLabelColumn();
+            LockPosWidths();
 
             // 采集状态是活的：自动恢复会在后台把「恢复中 → 采集中」走一遍，
             // 面板必须自己跟着变，否则用户盯着一个「采集中」看不出程序到底有没有在救。
@@ -2315,11 +2315,50 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
+        /// 位置三档（左/中/右）定宽：取中英文两份文案里最宽的，再把 Normal 与 SemiBold
+        /// （选中态模板会切到 SemiBold）都量一遍，三枚统一设成同一个 Width。
+        /// 以前写死 66 是按中文两字算的，英文 "Center" 加内边距要 70 多 DIP，
+        /// 被按钮宽度直接裁掉；现在宽度跟着字体度量走，任何语言都不会缺字母，
+        /// 同时三枚等宽、切语言不变宽，不会让整排控件跳动。
+        /// </summary>
+        private void LockPosWidths()
+        {
+            var btns = new[] { PosLeft, PosCenter, PosRight };
+            var keys = new[] { "L.PosLeft", "L.PosCenter", "L.PosRight" };
+            double widest = 0;
+            foreach (var b in btns)
+            {
+                if (b == null) continue;
+                double maxText = 0;
+                foreach (var k in keys)
+                {
+                    maxText = Math.Max(maxText, TextWidestWeight(L10n.TIn(L10n.Zh, k), b, FontWeights.Normal));
+                    maxText = Math.Max(maxText, TextWidestWeight(L10n.TIn(L10n.En, k), b, FontWeights.Normal));
+                    maxText = Math.Max(maxText, TextWidestWeight(L10n.TIn(L10n.Zh, k), b, FontWeights.SemiBold));
+                    maxText = Math.Max(maxText, TextWidestWeight(L10n.TIn(L10n.En, k), b, FontWeights.SemiBold));
+                }
+                var pad = b.Padding;
+                double pl = double.IsNaN(pad.Left) ? 0 : pad.Left;
+                double pr = double.IsNaN(pad.Right) ? 0 : pad.Right;
+                // 左右各 1px 边框 + 3 DIP 排版余量（与 LockButtonWidth 同一口径）
+                double need = Math.Ceiling(maxText) + pl + pr + 2 + 3;
+                if (need > widest) widest = need;
+            }
+            if (widest <= 0) return;
+            foreach (var b in btns) if (b != null) b.Width = widest;
+        }
+
+        /// <summary>
         /// 用与控件相同的字体/字号量一段文字的渲染宽度。
         /// pixelsPerDip 传 1.0：这里只用来**取两语言的最大值**，
         /// 两种语言在同一 DPI 下的相对关系不变，不影响「谁更宽」的判断。
         /// </summary>
         private static double TextWidest(string text, System.Windows.FrameworkElement fe)
+        {
+            return TextWidestWeight(text, fe, null);
+        }
+
+        private static double TextWidestWeight(string text, System.Windows.FrameworkElement fe, FontWeight? weightOverride)
         {
             if (string.IsNullOrEmpty(text) || fe == null) return 0;
 
@@ -2344,6 +2383,7 @@ namespace PerfOverlay.Views
             }
             if (fam == null) fam = new FontFamily("Microsoft YaHei");
             if (double.IsNaN(size) || size <= 0) size = 12;
+            if (weightOverride.HasValue) weight = weightOverride.Value;
 
             var tf = new Typeface(fam, style, weight, FontStretches.Normal);
             var ft = new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture,
@@ -2784,24 +2824,21 @@ namespace PerfOverlay.Views
 
         private void OnCloseClick(object sender, RoutedEventArgs e)
         {
-            Hide();
+            // 收起面板 = 真正关闭窗口，让它占的整棵可视化树与 WPF 渲染资源进入可回收状态；
+            // App 在 Closed 里丢掉引用并做 GC + 工作集修剪。以前只 Hide，对象永远不会被回收。
+            Close();
         }
 
         public void CloseForShutdown()
         {
-            _allowClose = true;
             Close();
         }
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
-            if (!_allowClose)
-            {
-                // 点右上角 × 只是收起面板，程序继续在后台跑
-                e.Cancel = true;
-                Hide();
-                return;
-            }
+            // 先停掉 1 秒状态刷新定时器：它的 Tick 闭包拽着整张面板，留着会让关闭后的对象
+            // 多活一轮甚至一直活着。
+            if (_statusTimer != null) _statusTimer.Stop();
             base.OnClosing(e);
         }
     }

@@ -20,6 +20,9 @@ namespace PerfOverlay.Services
         [DllImport("user32.dll")]
         private static extern uint GetGuiResources(IntPtr hProcess, uint uiFlags);
 
+        [DllImport("psapi.dll", SetLastError = true)]
+        private static extern bool QueryWorkingSet(IntPtr hProcess, IntPtr pv, int cb);
+
         /// <summary>
         /// 把本进程的工作集页推回分页文件。注意它**不减少提交量**：
         /// Private 该多少还是多少，只是把「任务管理器里那一列」压下去。
@@ -30,6 +33,69 @@ namespace PerfOverlay.Services
         {
             try { EmptyWorkingSet(Process.GetCurrentProcess().Handle); }
             catch (Exception) { }
+        }
+
+        /// <summary>
+        /// 专用工作集（Private Working Set，MB）—— 任务管理器「内存」列显示的就是这个数。
+        /// 用 QueryWorkingSet 逐页统计：PSAPI_WORKING_SET_BLOCK 在 x64 上 Shared 是第 8 位，
+        /// Shared=0 的页即私有页。进程自己查询本进程即可，不需要调试权限。
+        /// </summary>
+        public static double PrivateWorkingSetMb()
+        {
+            try
+            {
+                var p = Process.GetCurrentProcess();
+                int size = 544 * 1024;   // 首块约 68000 页，不够按 ERROR_BAD_LENGTH 翻倍
+                for (int attempt = 0; attempt < 6; attempt++)
+                {
+                    IntPtr buf = Marshal.AllocHGlobal(size);
+                    try
+                    {
+                        if (QueryWorkingSet(p.Handle, buf, size))
+                        {
+                            long count = Marshal.ReadIntPtr(buf).ToInt64();
+                            long priv = 0;
+                            for (long i = 0; i < count; i++)
+                            {
+                                long flags = Marshal.ReadIntPtr(buf, IntPtr.Size * (int)(1 + i)).ToInt64();
+                                if (((flags >> 8) & 1) == 0) priv++;
+                            }
+                            return priv * (Environment.SystemPageSize / 1048576.0);
+                        }
+                    }
+                    finally { Marshal.FreeHGlobal(buf); }
+                    size *= 2;
+                }
+            }
+            catch (Exception) { }
+            return double.NaN;
+        }
+
+        /// <summary>
+        /// 单行紧凑内存采样（--mem-watch 用）：时间 / WS / Private / 专用工作集 / 托管堆 / GDI / USER /
+        /// 句柄 / 线程 / GC 次数。长跑观察「缓慢增长」时按行 diff，比整份 Capture 好读。
+        /// </summary>
+        public static string CaptureLine()
+        {
+            try
+            {
+                var p = Process.GetCurrentProcess();
+                p.Refresh();
+                return string.Format(
+                    "{0:HH:mm:ss} WS={1:0.0} Priv={2:0.0} PWS={11:0.0} Heap={3:0.0} GDI={4} USER={5} H={6} T={7} GC={8}/{9}/{10}",
+                    DateTime.Now,
+                    p.WorkingSet64 / 1048576.0,
+                    p.PrivateMemorySize64 / 1048576.0,
+                    GC.GetTotalMemory(false) / 1048576.0,
+                    GetGuiResources(p.Handle, 0), GetGuiResources(p.Handle, 1),
+                    p.HandleCount, p.Threads.Count,
+                    GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2),
+                    PrivateWorkingSetMb());
+            }
+            catch (Exception ex)
+            {
+                return DateTime.Now.ToString("HH:mm:ss") + " ERR " + ex.GetType().Name;
+            }
         }
 
         public static string Capture(bool trimWorkingSet)

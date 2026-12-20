@@ -577,15 +577,18 @@
                                             CornerRadius="6" Visibility="Collapsed">
                                         <StackPanel x:Name="ScreenHost" Orientation="Horizontal" />
                                     </Border>
-                                    <!-- 三档用固定宽度，保证中英文都等宽。
-                                         不能用 MinWidth + 右对齐：那样首枚按钮的 1px 左边框和左圆角
+                                    <!-- 三档宽度由代码按中英两份文案里最宽的一项统一算出来（LockPosWidths），
+                                         保证三枚等宽、切语言不位移，且英文 "Center" 不会被裁字。
+                                         不能写死 66：那是按中文两字算的，英文 Center 含内边距要 70 多 DIP，
+                                         固定宽度会把内容裁掉（DesiredSize 又被 Width 钳成 66，自检也看不出来）。
+                                         也不能用 MinWidth + 右对齐：那样首枚按钮的 1px 左边框和左圆角
                                          会被 WPF 裁掉（截图上就是「左上按钮缺左边框」）。 -->
-                                    <RadioButton x:Name="PosLeft" Content="{DynamicResource L.PosLeft}" Style="{StaticResource SegButton}"
-                                                 Width="66" Click="OnPositionPicked" />
-                                    <RadioButton x:Name="PosCenter" Content="{DynamicResource L.PosCenter}" Style="{StaticResource SegButton}"
-                                                 Width="66" Click="OnPositionPicked" />
-                                    <RadioButton x:Name="PosRight" Content="{DynamicResource L.PosRight}" Style="{StaticResource SegButton}"
-                                                 Width="66" Margin="0" Click="OnPositionPicked" />
+                                    <RadioButton x:Name="PosLeft" Content="{DynamicResource L.PosLeft}" Style="{StaticResource SegButton}" Padding="10,6"
+                                                 Click="OnPositionPicked" />
+                                    <RadioButton x:Name="PosCenter" Content="{DynamicResource L.PosCenter}" Style="{StaticResource SegButton}" Padding="10,6"
+                                                 Click="OnPositionPicked" />
+                                    <RadioButton x:Name="PosRight" Content="{DynamicResource L.PosRight}" Style="{StaticResource SegButton}" Padding="10,6"
+                                                 Margin="0" Click="OnPositionPicked" />
                                 </StackPanel>
 
                                 <!-- 输入框左端与「左上」左边界、右端与「右上」右边界完全重合：

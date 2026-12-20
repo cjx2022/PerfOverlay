@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.3/docs/logo.png" width="96" height="96" alt="PerfOverlay">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.4/docs/logo.png" width="96" height="96" alt="PerfOverlay">
 </p>
 
 <h1 align="center">PerfOverlay · 性能浮窗</h1>
@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.4 MB &nbsp;|&nbsp; <b>版本</b> v1.2.3.1 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.4 MB &nbsp;|&nbsp; <b>版本</b> v1.2.4 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
 
-![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.3/docs/screenshot.png)
+![PerfOverlay 控制面板与浮窗](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.4/docs/screenshot.png)
 
 > 左：控制面板。右上：深色背景上的浮窗。右下：浅色背景上的浮窗。
 
@@ -47,7 +47,7 @@
 - **变色**：温度 ≥ 80 °C、内存 / 显存 ≥ 90% 时该数字转红，回落自动复原
 
 <p align="center">
-  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.3/docs/console-dark.png" width="620" alt="深色主题的控制面板">
+  <img src="https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.4/docs/console-dark.png" width="620" alt="深色主题的控制面板">
 </p>
 
 ## 指标解释
@@ -75,7 +75,7 @@
 
 ## 下载与使用
 
-1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.1.exe`。
+1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.4.exe`。
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 
@@ -86,6 +86,19 @@
 **权限**　帧数依赖 ETW 的 DXGI 事件。拒绝提权时程序照常运行，CPU / 内存 / 显存可用，帧数与 1% Low 显示 `N/A`，不会伪造数据。账号已在本地 **Performance Log Users** 组的可免提权采集。
 
 ## 更新记录
+
+### v1.2.4（相对 v1.2.3.1）
+
+**优化**
+
+- **降低常驻内存占用**，设置面板收起后内存及时回收。
+
+**修复**
+
+- **托盘菜单选中高亮没铺满整行**。
+- **英文界面位置按钮文字显示不全**。
+
+> 从 v1.2.4 起不再新增功能，只修复重大 bug。
 
 ### v1.2.3.1（相对 v1.2.3）
 

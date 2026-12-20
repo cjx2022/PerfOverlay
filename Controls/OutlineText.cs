@@ -111,6 +111,40 @@ namespace PerfOverlay.Controls
         private double _ftPpd;
         private FontWeight _ftWeight;
 
+        private static readonly System.Collections.Generic.Dictionary<FontWeight, Typeface> Typefaces
+            = new System.Collections.Generic.Dictionary<FontWeight, Typeface>();
+
+        private Pen _pen;
+        private Brush _penBrush;
+        private double _penWidth = -1;
+
+        private static Typeface TypefaceFor(FontWeight weight)
+        {
+            Typeface tf;
+            if (!Typefaces.TryGetValue(weight, out tf))
+            {
+                tf = new Typeface(Face, FontStyles.Normal, weight, FontStretches.Normal);
+                Typefaces[weight] = tf;
+            }
+            return tf;
+        }
+
+        private Pen PenFor(Brush outline, double width)
+        {
+            if (_pen != null && ReferenceEquals(_penBrush, outline) && _penWidth == width) return _pen;
+            var pen = new Pen(outline, width)
+            {
+                LineJoin = PenLineJoin.Round,
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round
+            };
+            pen.Freeze();
+            _pen = pen;
+            _penBrush = outline;
+            _penWidth = width;
+            return pen;
+        }
+
         private FormattedText Build(double pixelsPerDip)
         {
             string text = Text ?? "";
@@ -120,7 +154,7 @@ namespace PerfOverlay.Controls
                 return _ft;
             }
 
-            var tf = new Typeface(Face, FontStyles.Normal, FontWeight, FontStretches.Normal);
+            var tf = TypefaceFor(FontWeight);
             _ft = new FormattedText(text,
                                     CultureInfo.CurrentUICulture,
                                     FlowDirection.LeftToRight,
@@ -172,14 +206,7 @@ namespace PerfOverlay.Controls
             var outline = Outline;
             if (outline != null && OutlineWidth > 0)
             {
-                var pen = new Pen(outline, OutlineWidth)
-                {
-                    LineJoin = PenLineJoin.Round,
-                    StartLineCap = PenLineCap.Round,
-                    EndLineCap = PenLineCap.Round
-                };
-                pen.Freeze();
-                dc.DrawGeometry(outline, pen, geo);
+                dc.DrawGeometry(outline, PenFor(outline, OutlineWidth), geo);
             }
 
             if (Fill != null) dc.DrawGeometry(Fill, null, geo);

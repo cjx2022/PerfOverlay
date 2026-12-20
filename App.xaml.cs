@@ -15,6 +15,24 @@ namespace PerfOverlay
 {
     public partial class App : Application
     {
+        /// <summary>
+        /// v1.2.4 默认软件渲染：浮窗只有几百像素的文字，硬件加速在这个场景只有开销没有收益。
+        /// 实测（同一份构建、同一配置、常驻 60s）：默认硬件渲染 Private ≈ 101 MB / WS ≈ 110 MB，
+        /// 软件渲染 Private ≈ 76~79 MB / WS ≈ 86~88 MB —— 直接省下约 22~25 MB，
+        /// 也消除了 WPF 走 D3D 时显卡驱动（nvgpucomp64 / nvd3dumx）那份慢慢长大的私有提交。
+        /// 必须在任何 WPF 资源/窗口创建之前设（构造函数早于 InitializeComponent），晚了不生效。
+        /// --hw 可恢复旧的硬件渲染。
+        /// </summary>
+        public App()
+        {
+            try
+            {
+                if (!HasArg(Environment.GetCommandLineArgs(), "--hw"))
+                    System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+            }
+            catch (Exception) { }
+        }
+
         private Mutex _single;
         private AppSettings _settings;
         private MonitorHost _host;
@@ -181,11 +199,17 @@ namespace PerfOverlay
 
             // --sw：强制软件渲染（必须在建任何 UI 之前设）。用来对比「WPF 走 D3D 时
             // 会把显卡驱动整包映射进来」到底吃掉多少工作集。
-            if (HasArg(e.Args, "--sw"))
+            // --sw：兼容旧开关（v1.2.4 起默认就是软件渲染，见 App() 构造函数）。
+            // --hw：恢复旧默认（硬件渲染），只为 A/B 对比或个别显卡上软件渲染异常时兜底。
+            if (HasArg(e.Args, "--sw") || HasArg(e.Args, "--hw"))
             {
-                System.Windows.Media.RenderOptions.ProcessRenderMode =
-                    System.Windows.Interop.RenderMode.SoftwareOnly;
-                LogInfo("Render", "软件渲染（--sw）");
+                if (HasArg(e.Args, "--hw"))
+                    System.Windows.Media.RenderOptions.ProcessRenderMode =
+                        System.Windows.Interop.RenderMode.Default;
+                else
+                    System.Windows.Media.RenderOptions.ProcessRenderMode =
+                        System.Windows.Interop.RenderMode.SoftwareOnly;
+                LogInfo("Render", HasArg(e.Args, "--hw") ? "硬件渲染（--hw）" : "软件渲染（--sw）");
             }
 
             // ---- 自更新探针：临时目录里验校验 / 替换 / 回滚 / 清理，不联网也不碰真实 exe ----
@@ -492,7 +516,8 @@ namespace PerfOverlay
                                   + (HasArg(e.Args, "--updated") ? " --updated " + (ArgValue(e.Args, "--updated") ?? "") : "")
                                   + (HasArg(e.Args, "--from") ? " --from " + (ArgValue(e.Args, "--from") ?? "") : "")
                                   + (HasArg(e.Args, "--renamed") ? " --renamed " + (ArgValue(e.Args, "--renamed") ?? "") : "")
-                                  + (HasArg(e.Args, "--sw") ? " --sw" : "");
+                                  + (HasArg(e.Args, "--sw") ? " --sw" : "")
+                                  + (HasArg(e.Args, "--hw") ? " --hw" : "");
                 string elevErr = PrivilegeHelper.RestartElevated(elevArgs);
                 if (elevErr == null)
                 {
@@ -809,6 +834,8 @@ namespace PerfOverlay
 
             // ---- 内存体检：在真实常驻态下分三次采样，跑完自己退出 ----
             if (HasArg(e.Args, "--mem")) RunMemProbe();
+            if (HasArg(e.Args, "--mem-watch")) RunMemWatch(ArgValue(e.Args, "--mem-watch"));
+            if (HasArg(e.Args, "--settings-mem")) RunSettingsMemProbe();
 
             // ---- 位置探针：三档落点是否贴边/居中 ----
             if (HasArg(e.Args, "--align")) RunAlignProbe(ArgValue(e.Args, "--align"));
@@ -923,6 +950,123 @@ namespace PerfOverlay
                 Shutdown(0);
             };
             timer.Start();
+        }
+
+        /// <summary>
+        /// 长跑内存观察（--mem-watch [秒]，默认 600）：每 15 秒写一行紧凑采样到
+        /// %TEMP%\perfoverlay-memwatch.txt，跑满后退出。用来定位「缓慢占用内存」——
+        /// 普通 --mem 只采 10/30/60s，看不出小时级的增长趋势。
+        /// </summary>
+        private void RunMemWatch(string arg)
+        {
+            int seconds = 600;
+            int.TryParse(arg ?? "", out seconds);
+            if (seconds < 15) seconds = 15;
+            if (seconds > 86400) seconds = 86400;
+
+            // 文件名带 PID：允许同时跑多个观察实例（比如一个开面板、一个不开）互不覆盖
+            string path = Path.Combine(Path.GetTempPath(),
+                "perfoverlay-memwatch-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".txt");
+            try { File.Delete(path); } catch (Exception) { }
+
+            var started = DateTime.UtcNow;
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            timer.Tick += (s, a) =>
+            {
+                int elapsed = (int)(DateTime.UtcNow - started).TotalSeconds;
+                try
+                {
+                    File.AppendAllText(path,
+                        string.Format("{0,4}s {1}", elapsed, MemProbe.CaptureLine()) + Environment.NewLine,
+                        Encoding.UTF8);
+                }
+                catch (Exception) { }
+
+                if (elapsed >= seconds)
+                {
+                    timer.Stop();
+                    Shutdown(0);
+                }
+            };
+            timer.Start();
+        }
+
+        /// <summary>
+        /// 设置面板「留着不关」的内存代价（--settings-mem）：建面板 → Show → Hide → Close。
+        /// 面板点关闭只是 Hide、对象永不释放；这个探针量它到底常驻多少 MB，
+        /// 以及 CloseForShutdown 之后能不能真的还回去。
+        /// </summary>
+        private void RunSettingsMemProbe()
+        {
+            var sb = new StringBuilder();
+            Func<string> snap = delegate
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                var p = System.Diagnostics.Process.GetCurrentProcess();
+                p.Refresh();
+                return string.Format("WS {0:0.0} / Private {1:0.0} / PWS {4:0.0} MB / 托管堆 {2:0.0} MB / {3}",
+                    p.WorkingSet64 / 1048576.0, p.PrivateMemorySize64 / 1048576.0,
+                    GC.GetTotalMemory(false) / 1048576.0,
+                    Services.HandleWatch.Format(Services.HandleWatch.Capture()),
+                    Services.MemProbe.PrivateWorkingSetMb());
+            };
+
+            string path = Path.Combine(Path.GetTempPath(), "perfoverlay-settings-mem.txt");
+            try
+            {
+                sb.AppendLine("== 设置面板内存探针 ==");
+                sb.AppendLine("基线(未建面板) " + snap());
+
+                var w = new SettingsWindow { ShowActivated = false };
+                w.Bind(new AppSettings());
+                sb.AppendLine("构造后         " + snap());
+                w.Show();
+                w.UpdateLayout();
+                sb.AppendLine("Show 后        " + snap());
+                w.Close();   // 收起 = 真正关闭（旧版这里只是 Hide，对象永不回收）
+                w = null;    // 探针自己也要放掉引用，否则 snap 里的 GC 收不到它
+                sb.AppendLine("Close 后       " + snap());
+                // 与 ReclaimSettingsMemory 相同的回收步骤（探针里同步跑，不等 dispatcher 空闲）
+                Services.MemProbe.TrimWorkingSet();
+                sb.AppendLine("GC+修剪后      " + snap());
+
+                // 走 App 的真实路径：ShowSettings → Closed 钩子置空引用 → 后台 GC + 修剪
+                if (_overlay != null)
+                {
+                    sb.AppendLine("--- App 路径（ShowSettings → 关闭 → Closed 回收）---");
+                    ShowSettings(true);
+                    sb.AppendLine("Show 后        " + snap());
+                    if (_settingsWin != null) _settingsWin.Close();
+                    // 让界面消息循环正常转，每秒采一次看回收后能保持多久（探针里不卡 UI）
+                    for (int i = 1; i <= 6; i++)
+                    {
+                        var frame = new System.Windows.Threading.DispatcherFrame();
+                        var settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                        settle.Tick += (s2, a2) => { settle.Stop(); frame.Continue = false; };
+                        settle.Start();
+                        System.Windows.Threading.Dispatcher.PushFrame(frame);
+                        var pp = System.Diagnostics.Process.GetCurrentProcess();
+                        pp.Refresh();
+                        sb.AppendLine("关闭 " + i + " 秒后  WS " + (pp.WorkingSet64 / 1048576.0).ToString("0.0")
+                                      + " / Private " + (pp.PrivateMemorySize64 / 1048576.0).ToString("0.0")
+                                      + " / PWS " + Services.MemProbe.PrivateWorkingSetMb().ToString("0.0") + " MB");
+                    }
+                    sb.AppendLine("_settingsWin 已置空: " + (_settingsWin == null));
+                }
+                else
+                {
+                    sb.AppendLine("（_overlay 未建，跳过 App 路径）");
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("EXCEPTION " + ex.GetType().Name + ": " + ex.Message);
+            }
+
+            try { File.WriteAllText(path, sb.ToString(), Encoding.UTF8); } catch (Exception) { }
+            Shutdown(0);
         }
 
         /// <summary>
@@ -1513,6 +1657,16 @@ namespace PerfOverlay
             // 位置三档：同一行、等宽、文字放得下
             var posBtns = w.PositionButtons();
             double posTop = posBtns[0].TranslatePoint(new System.Windows.Point(0, 0), w).Y;
+            // 文字放不下的判据不能只看 DesiredSize：按钮设了固定 Width 时 Measure 会把
+            // DesiredSize 钳到 Width，内容超宽也照样「放得下」（英文 Center 被裁就是这样漏掉的）。
+            // 直接拿两种语言里最宽的字形宽度（SemiBold：选中态会加粗）跟按钮内宽比。
+            double posTextNeed = 0;
+            foreach (var k in new[] { "L.PosLeft", "L.PosCenter", "L.PosRight" })
+            {
+                posTextNeed = Math.Max(posTextNeed, TextWidthDip(L10n.TIn(L10n.Zh, k), 12, FontWeights.SemiBold));
+                posTextNeed = Math.Max(posTextNeed, TextWidthDip(L10n.TIn(L10n.En, k), 12, FontWeights.SemiBold));
+            }
+            double posInner = 0;
             bool posSameRow = true, posSameW = true, posFits = true;
             double posRight = 0, posLeft = double.MaxValue;
             for (int i = 0; i < posBtns.Length; i++)
@@ -1523,9 +1677,15 @@ namespace PerfOverlay
                 if (Math.Abs(b.ActualWidth - posBtns[0].ActualWidth) > 1.0) posSameW = false;
                 double needW = b.DesiredSize.Width - b.Margin.Left - b.Margin.Right;
                 if (b.ActualWidth + 0.5 < needW) posFits = false;
+                var pctl = b as System.Windows.Controls.Control;
+                double inner = b.ActualWidth - (pctl == null ? 0 : pctl.Padding.Left + pctl.Padding.Right) - 2;
+                if (i == 0) posInner = inner;
+                if (inner + 0.5 < posTextNeed) posFits = false;
                 if (p.X + b.ActualWidth > posRight) posRight = p.X + b.ActualWidth;
                 if (p.X < posLeft) posLeft = p.X;
             }
+            sb.AppendLine(string.Format("   位置文字  内宽 {0:0.0} ≥ 最宽文案(中英 SemiBold) {1:0.0} => {2}",
+                posInner, posTextNeed, posFits ? "OK" : "FAIL"));
             if (!posSameRow || !posSameW || !posFits) fails++;
 
             // ---- 名称 ↔ 气泡的间距 ----
@@ -4120,6 +4280,11 @@ namespace PerfOverlay
                 // 关掉浮窗之后才验得了，平时最需要看的时候恰好验不了）。
                 || HasArg(args, "--tray-menu")
                 || HasArg(args, "--menu-shot")
+                // 内存体检不该被「已有实例在运行」挡掉，否则浮窗正开着时没法测常驻内存
+                || HasArg(args, "--mem")
+                || HasArg(args, "--mem-hide")
+                || HasArg(args, "--mem-watch")
+                || HasArg(args, "--settings-mem")
                 || HasArg(args, "--clean-etw");
         }
 
@@ -4295,6 +4460,12 @@ namespace PerfOverlay
                     SettingsStore.Save(_settings);
                 };
                 _settingsWin.ExitRequested += (s, a) => ExitApp();
+                // 面板收起即关闭窗口：丢掉引用后再回收它占的内存（见 ReclaimSettingsMemory）。
+                _settingsWin.Closed += (s, a) =>
+                {
+                    if (ReferenceEquals(_settingsWin, s)) _settingsWin = null;
+                    ReclaimSettingsMemory();
+                };
             }
 
             _settingsWin.Bind(_settings);
@@ -4320,6 +4491,30 @@ namespace PerfOverlay
                 _settingsWin.WindowState = WindowState.Normal;
 
             _settingsWin.Activate();
+        }
+
+        /// <summary>
+        /// 面板关闭后的内存回收：先强制 GC 让已关闭窗口的托管对象（含 WPF 的可视化树、
+        /// 绑定与 BAML 对象）真正释放，再把工作集推回分页文件——任务管理器「内存」列看的
+        /// 是专用工作集，只 GC 不推页降不下来。放后台线程做，不卡关闭响应；顺序同
+        /// RunHideTrim：先 GC 后修剪。
+        /// </summary>
+        private void ReclaimSettingsMemory()
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    GC.Collect(2, GCCollectionMode.Forced, true, false);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2, GCCollectionMode.Forced, true, false);
+                }
+                catch (Exception) { }
+                // 不在这里读 _settingsWin 判断「是否又打开了」：跨线程读 UI 字段可能读到旧值，
+                // 恰好会把该做的修剪跳过（实测就是窗口关了 WS 没降）。就算这一瞬间又打开面板，
+                // 多推一次页也只是下一帧几十次软缺页，无所谓。
+                MemProbe.TrimWorkingSet();
+            });
         }
 
         // ==================================================================
@@ -4592,6 +4787,8 @@ namespace PerfOverlay
             menu.Opened += (s, e) =>
             {
                 MenuSkin.ApplyRoundedRegion(menu);
+                var mr = menu.Renderer as MenuRenderer;
+                if (mr != null) mr.ResetSelectionTracking();
                 if (GlassUi.Enabled)
                 {
                     // 玻璃质感：renderer 用半透明主题色 + 顶部内高光（不再抓屏）。
@@ -5448,7 +5645,6 @@ namespace PerfOverlay
                 // 不做抓屏：菜单是浮在桌面的自绘层，玻璃观感由半透明色与高光表达，
                 // 稳定、无闪烁、不依赖背后 grabbed 内容。
                 using (var b = new SolidBrush(_glass ? _glassBack : _p.Back)) g.FillPath(b, path);
-                using (var p = new Pen(_p.Border)) g.DrawPath(p, path);
 
                 if (_glass)
                 {
@@ -5462,7 +5658,31 @@ namespace PerfOverlay
                         g.FillRectangle(hi, top);
                     }
                 }
+
+                // 选中项整行高亮画在背景层，而不是 OnRenderMenuItemBackground：
+                // 后者的 Graphics 被裁剪在 item 自己的 Bounds 内（实测 item 宽 127、菜单宽 144），
+                // 不管传多宽都会被裁出一个右侧白边（用户截图里"选择框没铺满"的真正原因）。
+                // 菜单背景这一层拿到的是整张菜单的 Graphics，直接按菜单宽度铺满；
+                // 圆角交给窗口 Region（Opened 里 ApplyRoundedRegion）裁，最后再画描边压住边缘。
+                var sel = SelectedItemOf(e.ToolStrip);
+                if (sel != null)
+                {
+                    using (var hb = new SolidBrush(_p.Hover))
+                        g.FillRectangle(hb, 0, sel.Bounds.Top, e.ToolStrip.Width, sel.Bounds.Height);
+                }
+
+                using (var p = new Pen(_p.Border)) g.DrawPath(p, path);
             }
+        }
+
+        private static Forms.ToolStripItem SelectedItemOf(Forms.ToolStrip ts)
+        {
+            if (ts == null) return null;
+            foreach (Forms.ToolStripItem it in ts.Items)
+            {
+                if (it.Selected && it.Enabled && it is Forms.ToolStripMenuItem) return it;
+            }
+            return null;
         }
 
         protected override void OnRenderToolStripBorder(Forms.ToolStripRenderEventArgs e)
@@ -5475,21 +5695,23 @@ namespace PerfOverlay
 
         protected override void OnRenderMenuItemBackground(Forms.ToolStripItemRenderEventArgs e)
         {
-            if (!e.Item.Selected || !e.Item.Enabled) return;
-            var g = e.Graphics;
-            g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
-            // 高亮底必须**铺满整行**：横向基准取菜单可视宽度，不是 Item.Width。
-            // 早先写 (2, 1, Item.Width - 4, ...)：左右各缩 2px，而 Item.Width 本身又和
-            // 可视宽度差几像素，结果就是一块贴在左边、右边明显没到底的方块 ——
-            // 文字是按 ClientSize.Width 居中的，两个基准不一致，看着就是"偏左"。
-            // 现在与文字同一基准、横向 0..ClientSize.Width；圆角交给窗口 Region 去裁，
-            // 贴边的直角在四角处会被自然裁成圆角，不会露出方形缺口。
-            var r = new Rectangle(0, 1, e.ToolStrip.ClientSize.Width, e.Item.Height - 2);
-            using (var path = MenuSkin.RoundedPath(r, Math.Max(4, r.Height / 5)))
+            // 选中项变化时整张菜单重绘一次：悬停切换只会让 WinForms 失效「该 item 的 Bounds」
+            // （实测 127px），而菜单实际宽 144px，右侧 17px 永远不会被刷到 —— 高亮底只铺到
+            // 127 就停住、右边留白，这就是「选择框没铺满」在真窗口上复现的原因。
+            // 这里只在选中项变化的那一帧触发一次整窗 Invalidate，下一帧背景层按菜单全宽
+            // 把高亮画满（见 OnRenderToolStripBackground），稳定后不再重复触发。
+            var cur = SelectedItemOf(e.ToolStrip);
+            if (!ReferenceEquals(cur, _lastSel))
             {
-                using (var b = new SolidBrush(_p.Hover)) g.FillPath(b, path);
+                _lastSel = cur;
+                e.ToolStrip.Invalidate();
             }
         }
+
+        private Forms.ToolStripItem _lastSel;
+
+        /// <summary>菜单每次打开前清掉选中项跟踪，避免上次关闭时残留的项让首帧不重绘。</summary>
+        public void ResetSelectionTracking() { _lastSel = null; }
 
         protected override void OnRenderItemText(Forms.ToolStripItemTextRenderEventArgs e)
         {

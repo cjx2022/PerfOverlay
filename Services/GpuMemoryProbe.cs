@@ -38,6 +38,13 @@ namespace PerfOverlay.Services
         private string _counterError = "";
         private int _consecutiveFailures;
 
+        // PDH 直读路径：PerformanceCounter.NextSample 每次会分配约 64 KB 临时对象
+        // （显存每轮都采，长期就是持续的 GC 压力），改用 query + counter 直接取数、零分配。
+        private IntPtr _pdhQuery = IntPtr.Zero;
+        private IntPtr[] _pdhCounters = null;
+        private bool _pdhReady;
+        private bool _pdhDisabled;
+
         /// <summary>初始化过程的分步记录，用于自检和排障。</summary>
         public readonly List<string> Trace = new List<string>();
 
@@ -193,6 +200,17 @@ namespace PerfOverlay.Services
                         bool exact = picked.Count > 0;
                         if (!exact) picked.AddRange(instances);
 
+                        if (TryInitPdh(catName, picked))
+                        {
+                            _counterCategory = catName;
+                            _counterName = counter;
+                            _counterError = "";
+                            _pdhReady = true;
+                            Trace.Add(string.Format("PDH 零分配路径就绪: {0}\\{1}  实例 {2} 个（LUID 精确匹配={3}）",
+                                catName, counter, picked.Count, exact));
+                            return;
+                        }
+
                         var list = new List<PerformanceCounter>();
                         for (int i = 0; i < picked.Count; i++)
                         {
@@ -230,6 +248,52 @@ namespace PerfOverlay.Services
             {
                 _counterError = ex.GetType().Name + " " + ex.Message;
                 Trace.Add("计数器初始化异常: " + _counterError);
+            }
+        }
+
+        private bool TryInitPdh(string catName, List<string> instances)
+        {
+            if (_pdhDisabled) return false;
+            try
+            {
+                DisposePdh();
+                if (PdhOpenQueryW(null, IntPtr.Zero, out _pdhQuery) != 0)
+                {
+                    _pdhQuery = IntPtr.Zero;
+                    return false;
+                }
+                var list = new List<IntPtr>();
+                for (int i = 0; i < instances.Count; i++)
+                {
+                    string path = "\\" + catName + "(" + instances[i] + ")\\Dedicated Usage";
+                    IntPtr h;
+                    if (PdhAddEnglishCounterW(_pdhQuery, path, IntPtr.Zero, out h) != 0) continue;
+                    list.Add(h);
+                }
+                if (list.Count == 0)
+                {
+                    DisposePdh();
+                    return false;
+                }
+                PdhCollectQueryData(_pdhQuery);
+                _pdhCounters = list.ToArray();
+                return true;
+            }
+            catch (Exception)
+            {
+                DisposePdh();
+                return false;
+            }
+        }
+
+        private void DisposePdh()
+        {
+            _pdhReady = false;
+            _pdhCounters = null;
+            if (_pdhQuery != IntPtr.Zero)
+            {
+                try { PdhCloseQuery(_pdhQuery); } catch (Exception) { }
+                _pdhQuery = IntPtr.Zero;
             }
         }
 
@@ -275,6 +339,36 @@ namespace PerfOverlay.Services
         {
             usedBytes = 0;
             totalBytes = _dedicatedTotal;
+
+            if (_pdhReady && _pdhCounters != null)
+            {
+                uint qrc = PdhCollectQueryData(_pdhQuery);
+                if (qrc == 0)
+                {
+                    double sum = 0;
+                    bool any = false;
+                    for (int i = 0; i < _pdhCounters.Length; i++)
+                    {
+                        uint type;
+                        PDH_FMT_COUNTERVALUE v;
+                        if (PdhGetFormattedCounterValue(_pdhCounters[i], PDH_FMT_DOUBLE, out type, out v) != 0) continue;
+                        if (v.CStatus != 0 && v.CStatus != 1) continue;
+                        if (v.doubleValue > 0) sum += v.doubleValue;
+                        any = true;
+                    }
+                    if (any)
+                    {
+                        usedBytes = (ulong)Math.Max(0, sum);
+                        _consecutiveFailures = 0;
+                        return totalBytes > 0;
+                    }
+                }
+                // PDH 异常：熔断并退回旧路径重建
+                _pdhReady = false;
+                _pdhDisabled = true;
+                DisposePdh();
+                InitCounters();
+            }
 
             if (_counters == null || _counters.Length == 0)
             {
@@ -322,6 +416,7 @@ namespace PerfOverlay.Services
         {
             try
             {
+                DisposePdh();
                 if (_counters != null)
                 {
                     for (int i = 0; i < _counters.Length; i++)
@@ -340,6 +435,37 @@ namespace PerfOverlay.Services
             catch (Exception) { }
             _initialized = false;
         }
+
+        // ------------------------------------------------------------------
+        // PDH（零分配取数）
+        // ------------------------------------------------------------------
+
+        private const uint PDH_FMT_DOUBLE = 0x00000200;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PDH_FMT_COUNTERVALUE
+        {
+            public uint CStatus;
+            public double doubleValue;
+        }
+
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+        private static extern uint PdhOpenQueryW(string dataSource, IntPtr userData, out IntPtr query);
+
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+        private static extern uint PdhAddEnglishCounterW(IntPtr query, string fullCounterPath,
+                                                         IntPtr userData, out IntPtr counter);
+
+        [DllImport("pdh.dll")]
+        private static extern uint PdhCollectQueryData(IntPtr query);
+
+        [DllImport("pdh.dll")]
+        private static extern uint PdhGetFormattedCounterValue(IntPtr counter, uint format,
+                                                               out uint counterType,
+                                                               out PDH_FMT_COUNTERVALUE value);
+
+        [DllImport("pdh.dll")]
+        private static extern uint PdhCloseQuery(IntPtr query);
 
         // ------------------------------------------------------------------
         // DXGI 互操作

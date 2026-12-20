@@ -267,8 +267,8 @@ namespace PerfOverlay.Services
                 if ((GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return true;
             }
 
-            string cls = ClassNameOf(h);
-            if (cls == "Progman" || cls == "WorkerW") return true;   // 桌面在最底下
+            if (ReadClass(h) <= 0) return true;
+            if (BufEquals("Progman") || BufEquals("WorkerW")) return true;   // 桌面在最底下
 
             RECT r;
             if (!GetWindowRect(h, out r)) return true;
@@ -277,7 +277,7 @@ namespace PerfOverlay.Services
             if (r.Bottom <= _scanRect.Top || r.Top >= _scanRect.Bottom) return true;
 
             _scanHit = true;
-            _scanOccluder = cls + " (0x" + h.ToInt64().ToString("X") + ")";
+            _scanOccluder = _clsBuf.ToString() + " (0x" + h.ToInt64().ToString("X") + ")";
             return false;
         }
 
@@ -466,9 +466,9 @@ namespace PerfOverlay.Services
             if (hwnd == IntPtr.Zero) return false;
             if (!IsVisible(hwnd) || IsIconic(hwnd)) return false;
 
-            string cls = ClassNameOf(hwnd);
-            if (cls == "Progman" || cls == "WorkerW"
-                || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd")
+            if (ReadClass(hwnd) <= 0) return false;
+            if (BufEquals("Progman") || BufEquals("WorkerW")
+                || BufEquals("Shell_TrayWnd") || BufEquals("Shell_SecondaryTrayWnd"))
                 return false;
 
             RECT r;
@@ -490,9 +490,27 @@ namespace PerfOverlay.Services
 
         private static string ClassNameOf(IntPtr hwnd)
         {
-            var sb = new StringBuilder(256);
-            int n = GetClassName(hwnd, sb, sb.Capacity);
-            return n > 0 ? sb.ToString(0, n) : "";
+            return ReadClass(hwnd) > 0 ? _clsBuf.ToString() : "";
+        }
+
+        // 复用缓冲区 + 不落地成 string 的比较：这个回调每 250ms 对每个可见窗口跑一次，
+        // 原来每次 new StringBuilder(256) + ToString 是一条实打实的常驻 GC 来源。
+        private static readonly StringBuilder _clsBuf = new StringBuilder(260);
+
+        private static int ReadClass(IntPtr hwnd)
+        {
+            _clsBuf.Length = 0;
+            int n = GetClassName(hwnd, _clsBuf, _clsBuf.Capacity);
+            if (n <= 0) return 0;
+            if (_clsBuf.Length > n) _clsBuf.Length = n;
+            return n;
+        }
+
+        private static bool BufEquals(string s)
+        {
+            if (_clsBuf.Length != s.Length) return false;
+            for (int i = 0; i < s.Length; i++) if (_clsBuf[i] != s[i]) return false;
+            return true;
         }
 
         // ==================================================================
