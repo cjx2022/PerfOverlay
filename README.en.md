@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.5 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.5 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.5 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.5.1 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
@@ -79,7 +79,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 
 ## Download and usage
 
-1. Grab `PerfOverlay-1.2.5.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
+1. Grab `PerfOverlay-1.2.5.1.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
 2. Run it. First launch asks for administrator once (needed for frame capture).
 3. The overlay appears in the top-right corner. Double-click it, or click the tray icon, to open the control panel.
 
@@ -91,6 +91,10 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 
 ## Changelog
 
+### v1.2.5.1 (vs v1.2.5)
+
+- Reset now asks for confirmation before restoring defaults.
+
 ### v1.2.5 (vs v1.2.4)
 
 **Monitoring**
@@ -101,7 +105,6 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 
 - **New themes**: Sky / Mint / Sakura / Seasalt / Dusk / Latte / Aurora (gradient); the panel and context menus follow the theme.
 - **Text colour**: white + the seven theme text colours + "Theme" follow mode; Aurora renders as per-character gradient text.
-- Reset now asks for confirmation before restoring defaults.
 
 ### v1.2.4 (vs v1.2.3.1)
 

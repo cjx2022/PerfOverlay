@@ -8,7 +8,6 @@
 
 - **新增主题**：晴空 / 薄荷 / 樱粉 / 海盐 / 暮紫 / 奶杏 / 炫彩（渐变），面板与右键菜单跟随主题。
 - **字体颜色调整**：白 + 七种主题文字色 + 「随主题」；选炫彩时文字按渐变逐字着色。
-- 「恢复默认」增加二次确认，避免误点重置全部设置。
 
 ## English
 
@@ -20,8 +19,7 @@
 
 - **New themes**: Sky / Mint / Sakura / Seasalt / Dusk / Latte / Aurora (gradient); the panel and context menus follow the theme.
 - **Text colour**: white + the seven theme text colours + "Theme" follow mode; Aurora renders as per-character gradient text.
-- Reset now asks for confirmation before restoring defaults.
 
 ## 产物
 
-`PerfOverlay-1.2.5.exe` · 1,581,568 B · sha256 `24ac7a026794ad05083da9716bc6b9b2b5698be60617077a1e23194affc24af3`
+`PerfOverlay-1.2.5.exe` · 1,580,032 B · sha256 `fdad9ea69c9e0454a5da9aa71bb4f9cd76aad4a5ec43e67aa0ad4e22ef6a5753`

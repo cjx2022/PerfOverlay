@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.5 MB &nbsp;|&nbsp; <b>版本</b> v1.2.5 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.5 MB &nbsp;|&nbsp; <b>版本</b> v1.2.5.1 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
@@ -79,7 +79,7 @@
 
 ## 下载与使用
 
-1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.5.exe`。
+1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.5.1.exe`。
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 
@@ -91,6 +91,10 @@
 
 ## 更新记录
 
+### v1.2.5.1（相对 v1.2.5）
+
+- 「恢复默认」增加二次确认，避免误点重置全部设置。
+
 ### v1.2.5（相对 v1.2.4）
 
 **监控**
@@ -101,7 +105,6 @@
 
 - **新增主题**：晴空 / 薄荷 / 樱粉 / 海盐 / 暮紫 / 奶杏 / 炫彩（渐变），面板与右键菜单跟随主题。
 - **字体颜色调整**：白 + 七种主题文字色 + 「随主题」；选炫彩时文字按渐变逐字着色。
-- 「恢复默认」增加二次确认，避免误点重置全部设置。
 
 ### v1.2.4（相对 v1.2.3.1）
 
