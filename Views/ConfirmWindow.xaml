@@ -1,0 +1,87 @@
+<Window x:Class="PerfOverlay.Views.ConfirmWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PerfOverlay"
+        Width="420"
+        SizeToContent="Manual"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        AllowsTransparency="False"
+        Background="{DynamicResource PageBg}"
+        Foreground="{DynamicResource TextPrimary}"
+        FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Ideal">
+
+    <Window.Resources>
+        <!-- 危险操作描边按钮：红字 + 红边，hover 用浅红底；深色下 Danger 是亮红，不拿白字硬压 -->
+        <Style x:Key="DangerButton" TargetType="Button">
+            <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{DynamicResource Danger}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="16,7" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{DynamicResource Danger}" BorderThickness="1"
+                                CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DangerSoft}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- 与设置面板同一套主题表面：整窗一张主题底 + 1px 主题包边 + 顶部高光层。
+         整块面板可拖（无标题栏的窗口自带抓手），点在按钮上不会走到拖动。 -->
+    <Border x:Name="PanelSurface" Background="{DynamicResource PanelThemeSkyBg}"
+            BorderBrush="{DynamicResource PanelThemeSkyBorder}" BorderThickness="1"
+            MouseLeftButtonDown="OnDragWindow">
+        <Grid Background="Transparent">
+            <Border x:Name="PanelGloss" Background="{DynamicResource PanelGloss}" IsHitTestVisible="False" />
+
+            <StackPanel Margin="22,18,22,18">
+                <!-- 标题行：警告圆点 + 标题 -->
+                <StackPanel Orientation="Horizontal">
+                    <Border Width="22" Height="22" CornerRadius="11"
+                            Background="{DynamicResource DangerSoft}"
+                            BorderBrush="{DynamicResource Danger}" BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="!" FontSize="12" FontWeight="Bold"
+                                   Foreground="{DynamicResource Danger}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Margin="0,-1,0,0" />
+                    </Border>
+                    <TextBlock x:Name="TxtTitle" FontSize="15" FontWeight="SemiBold" Margin="10,0,0,0"
+                               VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" />
+                </StackPanel>
+
+                <TextBlock x:Name="TxtMessage" FontSize="12.5" LineHeight="20" TextWrapping="Wrap"
+                           Margin="0,12,0,0" Foreground="{DynamicResource TextPrimary}" />
+
+                <StackPanel x:Name="ButtonRow" Orientation="Horizontal" HorizontalAlignment="Right"
+                            Margin="0,18,0,0">
+                    <!-- 默认按钮 = 取消：回车 / Esc 都走取消，避免误按回车重置全部设置 -->
+                    <Button x:Name="BtnCancel" Style="{StaticResource GhostButton}" Padding="16,7"
+                            Margin="0,0,8,0" Click="OnCancel" IsDefault="True" IsCancel="True" />
+                    <Button x:Name="BtnConfirm" Style="{StaticResource DangerButton}"
+                            Click="OnConfirm" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

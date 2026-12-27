@@ -367,6 +367,17 @@ namespace PerfOverlay
                 return;
             }
 
+            // ---- 确认弹窗诊断（v1.2.5.2）：浅/深 × 七种面板主题离屏出图，核对对比度与布局 ----
+            if (HasArg(e.Args, "--confirm-shot"))
+            {
+                string cdir = ArgValue(e.Args, "--confirm-shot") ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "docs");
+                int ccode = 0;
+                try { ccode = RunConfirmShot(cdir); }
+                catch (Exception ex) { LogError("ConfirmShot", ex); ccode = 2; }
+                Shutdown(ccode);
+                return;
+            }
+
             // ---- 真实鼠标拖动诊断：开真窗口、写几何与每次 MouseMove 的落点，等外部用真鼠标拖 ----
             if (HasArg(e.Args, "--drag-live"))
             {
@@ -3139,6 +3150,53 @@ namespace PerfOverlay
             sb.AppendLine(string.Format("   恢复默认确认 = 取消保留 / 确认重置 => {0}",
                 resetConfirmOk ? "OK" : "FAIL"));
 
+            // 「恢复默认」确认窗：真实窗口离屏渲染一次，量布局（按钮不切边不重叠）+ 默认按钮语义
+            bool confirmWinOk = false;
+            string confirmWinNote = "";
+            try
+            {
+                var cw = Views.ConfirmWindow.ForProbe("Sky");
+                cw.ShowActivated = false;
+                cw.Opacity = 0;
+                cw.WindowStartupLocation = WindowStartupLocation.Manual;
+                cw.Left = -20000;
+                cw.Top = -20000;
+                cw.Show();
+                cw.UpdateLayout();
+                string rep = cw.GeometryReport();
+                bool bad = rep.IndexOf("OVERFLOW", StringComparison.Ordinal) >= 0
+                        || rep.IndexOf("OVERLAP", StringComparison.Ordinal) >= 0
+                        || rep.IndexOf("CROPPED", StringComparison.Ordinal) >= 0
+                        || rep.IndexOf("FAIL", StringComparison.Ordinal) >= 0;
+                foreach (string line in rep.Split('\n'))
+                {
+                    string t = line.Trim();
+                    if (t.StartsWith("fit", StringComparison.Ordinal) || t.StartsWith("defaults", StringComparison.Ordinal))
+                        confirmWinNote += t + " ";
+                }
+
+                // 点击语义：取消 → false / 恢复默认 → true（按钮处理器真挂上了）
+                bool cancelRet = cw.ClickForProbe(false);
+                var cw2 = Views.ConfirmWindow.ForProbe("Sky");
+                cw2.ShowActivated = false;
+                cw2.Opacity = 0;
+                cw2.WindowStartupLocation = WindowStartupLocation.Manual;
+                cw2.Left = -20000;
+                cw2.Top = -20000;
+                cw2.Show();
+                cw2.UpdateLayout();
+                bool confirmRet = cw2.ClickForProbe(true);
+                cw2.Close();
+                if (cancelRet || !confirmRet) bad = true;
+                confirmWinNote += "点击 取消→" + (cancelRet ? "true(FAIL)" : "false") + " / 恢复默认→" + (confirmRet ? "true" : "false(FAIL)") + " ";
+                try { cw.Close(); } catch (Exception) { }
+                confirmWinOk = !bad;
+            }
+            catch (Exception ex) { confirmWinNote = "EX " + ex.Message; confirmWinOk = false; }
+            if (!confirmWinOk) fails++;
+            sb.AppendLine(string.Format("   恢复默认确认窗 = 主题化弹窗 / 默认取消 => {0} {1}",
+                confirmWinOk ? "OK" : "FAIL", confirmWinNote));
+
             sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
             try
             {
@@ -3166,7 +3224,7 @@ namespace PerfOverlay
                 "--readme-shot", "--menu-shot", "--window-audit", "--theme-probe", "--align",
                 "--tray-menu", "--tray-icon-test", "--hotkey-test", "--latency-test",
                 "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay",
-                "--log-rotate-test", "--settings-mem", "--mem-watch"
+                "--log-rotate-test", "--settings-mem", "--mem-watch", "--confirm-shot"
             };
             foreach (var a in args)
             {
@@ -3911,6 +3969,51 @@ namespace PerfOverlay
                 Console.WriteLine("GEOMETRY FAILED: " + ex.Message);
                 Shutdown(2);
             }
+        }
+
+        /// <summary>
+        /// 确认弹窗诊断：浅色/深色 × 七套面板主题各离屏出一张 PNG。
+        /// 窗口挪到屏幕外 Show（不闪、不抢焦点），从视觉树直接渲染，核对主题底、文字与按钮配色。
+        /// </summary>
+        private int RunConfirmShot(string outDir)
+        {
+            if (!Directory.Exists(outDir)) Directory.CreateDirectory(outDir);
+            string prev = ThemeManager.Effective;
+            int count = 0;
+            try
+            {
+                foreach (string theme in new[] { ThemeManager.Light, ThemeManager.Dark })
+                {
+                    ThemeManager.Apply(theme);
+                    foreach (string mode in PanelTheme.Modes)
+                    {
+                        var w = ConfirmWindow.ForProbe(mode);
+                        w.ShowActivated = false;
+                        w.WindowStartupLocation = WindowStartupLocation.Manual;
+                        w.Left = -20000;
+                        w.Top = -20000;
+                        w.Show();
+                        w.UpdateLayout();
+                        try
+                        {
+                            var fe = w.SurfaceElement;
+                            int pw = Math.Max(1, (int)Math.Ceiling(fe.ActualWidth * 2));
+                            int ph = Math.Max(1, (int)Math.Ceiling(fe.ActualHeight * 2));
+                            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pw, ph, 192, 192, Media.PixelFormats.Pbgra32);
+                            rtb.Render(fe);
+                            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                            string path = Path.Combine(outDir, "confirm-" + theme + "-" + mode + ".png");
+                            using (var fs = File.Create(path)) enc.Save(fs);
+                            count++;
+                        }
+                        finally { w.Close(); }
+                    }
+                }
+            }
+            finally { ThemeManager.Apply(prev); }
+            Console.WriteLine("confirm-shot: " + count + " -> " + outDir);
+            return count == PanelTheme.Modes.Length * 2 ? 0 : 2;
         }
 
         private void RunAboutProbe(int holdSeconds)
@@ -4664,6 +4767,7 @@ namespace PerfOverlay
                 || HasArg(args, "--hotkey-test")
                 || HasArg(args, "--shot")
                 || HasArg(args, "--live-shot")
+                || HasArg(args, "--confirm-shot")
                 || HasArg(args, "--readme-shot")
                 // 托盘菜单探针：只建一个菜单对象画位图，不建主窗口、不常驻，
                 // 浮窗正开着的时候也要能跑（否则「菜单长得对不对」永远只能在

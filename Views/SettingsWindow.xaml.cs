@@ -3394,13 +3394,12 @@ namespace PerfOverlay.Views
 
         private void OnResetDefaults(object sender, RoutedEventArgs e)
         {
-            // 恢复默认会清掉所有自定义设置，加一次二次确认；默认按钮是「否」，
-            // 误按回车不会直接把配置抹掉。
-            MessageBoxResult answer = ResetConfirmPrompt != null
-                ? ResetConfirmPrompt()
-                : MessageBox.Show(this, L10n.T("L.ResetDefaultsConfirm"), L10n.T("L.ResetDefaults"),
-                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-            if (answer != MessageBoxResult.Yes) return;
+            // 恢复默认会清掉所有自定义设置，加一次二次确认；默认按钮是「取消」，
+            // 误按回车不会直接把配置抹掉。弹窗用应用自己的主题化确认窗，不用系统 MessageBox。
+            bool answer = ResetConfirmPrompt != null
+                ? ResetConfirmPrompt() == MessageBoxResult.Yes
+                : ConfirmWindow.AskReset(this, _s == null ? PanelTheme.Sky : _s.PanelTheme);
+            if (!answer) return;
 
             var d = new AppSettings { FirstRunDone = true };
             Bind(d);
