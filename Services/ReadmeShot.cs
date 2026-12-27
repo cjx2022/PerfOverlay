@@ -108,8 +108,12 @@ namespace PerfOverlay.Services
         /// </summary>
         private static Bitmap RenderOverlay()
         {
-            var s = OverlaySettings();
+            return RenderOverlayWith(OverlaySettings());
+        }
 
+        /// <summary>诊断出图：按给定配置开一张离屏浮窗，填同一组示例数值后截图。</summary>
+        private static Bitmap RenderOverlayWith(AppSettings s)
+        {
             var w = new OverlayWindow();
             w.ApplySettings(s, true);
             w.Opacity = 0;              // 必须在 Show 之前置 0，否则窗口会闪一下
@@ -118,7 +122,18 @@ namespace PerfOverlay.Services
             Settle(320);
 
             // 用真实观感的示例数值，比一排 N/A 更能说明这是什么东西
-            w.UpdateMetrics(new MetricsSnapshot
+            w.UpdateMetrics(SampleSnapshot());
+
+            w.UpdateLayout();           // 数值位数变了，宽度要重排
+            var bmp = Snap(w.Content as Visual);
+            w.Close();
+            return bmp;
+        }
+
+        /// <summary>配图 / 探针共用的示例读数（离屏构造，不依赖真机）。</summary>
+        private static MetricsSnapshot SampleSnapshot()
+        {
+            return new MetricsSnapshot
             {
                 CpuOk = true, CpuPercent = 23,
                 MemoryPercent = 61, MemoryUsed = 10UL << 30, MemoryTotal = 16UL << 30,
@@ -127,16 +142,13 @@ namespace PerfOverlay.Services
                 GpuOk = true, GpuPercent = 87,
                 TempCpuOk = true, TempCpuC = 62,
                 TempGpuOk = true, TempGpuC = 71,
+                CpuFreqOk = true, CpuFreqMhz = 3949, CpuFreqBaseMhz = 3501, CpuFreqPerfPct = 112.8,
+                CorePeakOk = true, CorePeakPercent = 87, CorePeakIndex = 3, CorePeakTotalPercent = 42, CorePeakCount = 12,
                 FrameTimeOk = true, FrameTimeMs = 6.9, FrameTimeP95Ms = 9.4, FrameTimeSamples = 144,
                 // 时间项：不填就会显示 N/A（真机路径由 MonitorHost 每拍写入，配图是离屏构造的）。
                 // 固定值而不是 DateTime.Now，配图要可复现、不带"生成时刻"这种一次性信息。
                 ClockText = "21:47"
-            });
-
-            w.UpdateLayout();           // 数值位数变了，宽度要重排
-            var bmp = Snap(w.Content as Visual);
-            w.Close();
-            return bmp;
+            };
         }
 
         /// <summary>
@@ -149,6 +161,7 @@ namespace PerfOverlay.Services
             {
                 ShowCpu = true, ShowMemory = true, ShowFps = true, ShowLowFps = true, ShowVram = true,
                 ShowClock = true, ShowGpu = true, ShowCpuTemp = true, ShowGpuTemp = true,
+                ShowCpuFreq = true, ShowCorePeak = true,
                 SizeMode = "M",
                 TextColor = "#FFFFFF",
                 ShowLabels = true,
@@ -214,6 +227,7 @@ namespace PerfOverlay.Services
             {
                 ShowCpu = true, ShowMemory = true, ShowFps = true, ShowLowFps = true, ShowVram = true,
                 ShowClock = true, ShowGpu = true, ShowCpuTemp = true, ShowGpuTemp = true,
+                ShowFrameTime = true, ShowCpuFreq = true, ShowCorePeak = true,
                 Hotkey = "",
                 StartWithWindows = false,
                 SizeMode = "S",
@@ -387,6 +401,76 @@ namespace PerfOverlay.Services
                 if (pDark != null) pDark.Dispose();
                 ThemeManager.Apply(prev);
             }
+        }
+
+        /// <summary>
+        /// v1.2.5 主题配图/诊断：浅色与深色两套主题 × 七种面板主题（晴空 / 薄荷 / 樱粉 /
+        /// 海盐 / 暮紫 / 奶杏 / 极光）+ 圆点预览小窗，各出一张。只供 --material-shot 调用。
+        /// </summary>
+        public static int ComposeThemes(string outDir)
+        {
+            if (!Directory.Exists(outDir)) Directory.CreateDirectory(outDir);
+            string prev = ThemeManager.Effective;
+            var sb = new StringBuilder();
+            try
+            {
+                string[] themes = { ThemeManager.Light, ThemeManager.Dark };
+                foreach (string theme in themes)
+                {
+                    ThemeManager.Apply(theme);
+                    var w = OpenPanel(theme);
+                    try
+                    {
+                        foreach (string mode in PanelTheme.Modes)
+                        {
+                            w.SelectThemeForAudit(mode);
+                            w.UpdateLayout();
+                            Settle(120);
+                            using (var bmp = Snap(w.Content as Visual))
+                                Save(bmp, Path.Combine(outDir, "theme-" + theme + "-" + mode + ".png"), CanvasBackdrop);
+                        }
+                        w.SelectThemeForAudit(PanelTheme.Aurora);
+                        w.UpdateLayout();
+                        if (!w.OpenThemePopupForAudit())
+                        {
+                            sb.AppendLine(theme + ": 主题小窗打不开 FAIL");
+                            continue;
+                        }
+                        w.UpdateLayout();
+                        Settle(180);
+                        sb.AppendLine(theme + ": 主题小窗打开 OK / 圆点 " + w.ThemeDotCountForAudit + " 枚");
+                        using (var bmp = Snap(w.Content as Visual))
+                            Save(bmp, Path.Combine(outDir, "theme-popup-" + theme + ".png"), CanvasBackdrop);
+                    }
+                    finally { w.CloseForShutdown(); }
+
+                    // 浮窗出图（v1.2.5 第 2 轮）：
+                    //  1) 极光 + 随主题 → 逐字渐变字（浅 / 深两套渐变色标各一张）
+                    //  2) 樱粉 + 预设「黄」→ 预设色随主题（浮窗实际字色 = 樱粉黄）
+                    ThemeManager.Apply(theme);
+                    var sa = OverlaySettings();
+                    sa.PanelTheme = PanelTheme.Aurora;
+                    sa.TextColor = PanelTheme.TextFollow;
+                    using (var ov = RenderOverlayWith(sa))
+                        Save(ov, Path.Combine(outDir, "overlay-aurora-" + theme + ".png"),
+                             theme == ThemeManager.Dark ? DarkBackdrop : LightBackdrop);
+
+                    var sp = OverlaySettings();
+                    sp.PanelTheme = PanelTheme.Sakura;
+                    sp.TextColor = PanelTheme.PresetSlots[0];
+                    using (var ovp = RenderOverlayWith(sp))
+                        Save(ovp, Path.Combine(outDir, "overlay-preset-" + theme + ".png"),
+                             theme == ThemeManager.Dark ? DarkBackdrop : LightBackdrop);
+                }
+                sb.AppendLine("输出目录: " + outDir);
+            }
+            finally { ThemeManager.Apply(prev); }
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "perfoverlay-material-shot.txt"), sb.ToString(), Encoding.UTF8);
+            }
+            catch (Exception) { }
+            return sb.ToString().IndexOf("FAIL", StringComparison.Ordinal) >= 0 ? 2 : 0;
         }
 
         private static Bitmap Snap(Visual v)

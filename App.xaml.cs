@@ -66,6 +66,9 @@ namespace PerfOverlay
 
         private DispatcherTimer _saveTimer;
         private DispatcherTimer _hideTrimTimer;
+        // 启动后工作集回收（可见态启动，一次性，两遍：8s / 30s）
+        private DispatcherTimer _startupTrimTimer;
+        private int _startupTrimPass;
 
         private DateTime _lastTrimUtc = DateTime.MinValue;
         private int _uiPending;
@@ -350,6 +353,17 @@ namespace PerfOverlay
                 }
                 catch (Exception ex) { LogError("Shot", ex); code = 2; }
                 Shutdown(code);
+                return;
+            }
+
+            // ---- 主题配图/诊断（v1.2.5）：浅/深 × 七种面板主题 + 圆点小窗，离屏渲染各出一张 ----
+            if (HasArg(e.Args, "--material-shot"))
+            {
+                string mdir = ArgValue(e.Args, "--material-shot") ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "docs");
+                int mcode = 0;
+                try { mcode = Services.ReadmeShot.ComposeThemes(mdir); }
+                catch (Exception ex) { LogError("ThemeShot", ex); mcode = 2; }
+                Shutdown(mcode);
                 return;
             }
 
@@ -750,6 +764,10 @@ namespace PerfOverlay
             {
                 _overlay.Show();
                 LogInfo("Overlay", "shown");
+                // 启动后回收（v1.2.5）：可见态启动同样要把初始化阶段的页推回分页文件。
+                // 诊断探针（除内存观察）不挂，免得量测被打断。
+                if (!IsDiagnosticRun(e.Args) || HasArg(e.Args, "--mem-watch"))
+                    ScheduleStartupTrim();
             }
             else
             {
@@ -1025,6 +1043,13 @@ namespace PerfOverlay
                 w.Show();
                 w.UpdateLayout();
                 sb.AppendLine("Show 后        " + snap());
+                // v1.2.5：主题小窗是懒建的，开后记得回收——量一下开/关各占多少
+                w.OpenThemePopupForAudit();
+                w.UpdateLayout();
+                sb.AppendLine("主题小窗开后   " + snap());
+                w.CloseThemePopupForAudit();
+                w.UpdateLayout();
+                sb.AppendLine("主题小窗关后   " + snap());
                 w.Close();   // 收起 = 真正关闭（旧版这里只是 Hide，对象永不回收）
                 w = null;    // 探针自己也要放掉引用，否则 snap 里的 GC 收不到它
                 sb.AppendLine("Close 后       " + snap());
@@ -1587,6 +1612,45 @@ namespace PerfOverlay
             t.Start();
         }
 
+        /// <summary>
+        /// 七档显式预设色块在设置面板里的期望值（逗号分隔，与色块顺序一致）：
+        /// 纯色主题 = 该主题文字色 #RRGGBB；极光是逐字渐变，色块为渐变色点 → "gradient"。
+        /// </summary>
+        private static string PresetSwatchExpect()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (string slot in PerfOverlay.Views.PanelTheme.PresetSlots)
+            {
+                if (sb.Length > 0) sb.Append(",");
+                if (string.Equals(slot, PerfOverlay.Views.PanelTheme.Aurora, StringComparison.OrdinalIgnoreCase))
+                {
+                    sb.Append("gradient");
+                    continue;
+                }
+                System.Windows.Media.Color c = PerfOverlay.Views.PanelTheme.PresetColor(slot);
+                sb.AppendFormat("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 七档显式预设必须逐一等于七套面板主题各自的文字色（PanelTheme&lt;X&gt;Text），
+        /// 彼此不重复 —— 证明色板是「晴空到极光 7 种主题配色」，不是随手写的颜色。
+        /// </summary>
+        private static bool PresetPaletteOk()
+        {
+            var seen = new System.Collections.Generic.HashSet<string>();
+            foreach (string slot in PerfOverlay.Views.PanelTheme.PresetSlots)
+            {
+                string mode = PerfOverlay.Views.PanelTheme.PresetMode(slot);
+                if (mode == null) return false;
+                System.Windows.Media.Color c = PerfOverlay.Views.PanelTheme.PresetColor(slot);
+                if (c != PerfOverlay.Views.PanelTheme.TextColor(mode)) return false;
+                if (!seen.Add(c.ToString())) return false;
+            }
+            return true;
+        }
+
         private void RunMeasureSettings()
         {
             var sb = new System.Text.StringBuilder();
@@ -2058,7 +2122,7 @@ namespace PerfOverlay
                 modRect[i] = new System.Windows.Rect(p.X, p.Y, modules[i].ActualWidth, modules[i].ActualHeight);
             }
             int modCount = modules.Length;
-            bool modCountOk = modCount == 10;
+            bool modCountOk = modCount == 12;
 
             // 两列：所有模块的左缘只允许落在两个值上（1.25 DPI 的量化误差 0.8 DIP，容差给 1）
             bool modTwoCols = modCount >= 2;
@@ -2185,7 +2249,8 @@ namespace PerfOverlay
             var logicalOrder = w.MetricOrderForAudit;
             for (int k = 0; k < logicalOrder.Length; k++)
             {
-                int want = k < 5 ? k * 2 : (k - 5) * 2 + 1;
+                int halfCols = (modCount + 1) / 2;
+                int want = k < halfCols ? k * 2 : (k - halfCols) * 2 + 1;
                 int got = w.MetricPhysicalIndexForAudit(logicalOrder[k]);
                 if (got != want)
                 {
@@ -2420,7 +2485,7 @@ namespace PerfOverlay
                 btnInside ? "OK" : "FAIL", outlineGapDip, btnCentered ? "OK" : "FAIL",
                 layoutBtnRight, appearanceRight, outlineRowOk ? "OK" : "FAIL"));
             sb.AppendLine(string.Format("   显示项目模块 = {0}/{1} 个 / 两列 {2} / 网格位次 {3} / 等宽 {4} / 行距一致 {5}({6:0.0}{7}) / 列间 {8:0.0} DIP / 不重叠 {9} / 文字够 {10} / 不出格 {11} => {12}",
-                modCount, 10, modTwoCols ? "OK" : "FAIL", modGrid ? "OK" : "FAIL",
+                modCount, 12, modTwoCols ? "OK" : "FAIL", modGrid ? "OK" : "FAIL",
                 modEqualW ? "OK" : "FAIL", modRowsEven ? "OK" : "FAIL", rowPitch,
                 rowGapDetail.Length > 0 ? " " + rowGapDetail.ToString().Trim() : "",
                 colGapDip, modApart ? "OK" : "FAIL", metTextFits ? "OK" : "FAIL", metInside ? "OK" : "FAIL",
@@ -2613,6 +2678,205 @@ namespace PerfOverlay
             sb.AppendLine(elevLine);
             sb.AppendLine();
 
+            // ---- v1.2.5：CPU 频率(CS) / 单核峰值(CTOP) + 整窗主题 + 圆点主题小窗 ----
+            {
+                var set = w.SettingsForAudit;
+                var cbCf = w.MetricSwitchFor("cf") as System.Windows.Controls.CheckBox;
+                var cbTop = w.MetricSwitchFor("top") as System.Windows.Controls.CheckBox;
+                bool cfCollect = false, topCollect = false;
+                bool cfBefore = set.ShowCpuFreq, topBefore = set.ShowCorePeak;
+                if (cbCf != null)
+                {
+                    cbCf.IsChecked = true;
+                    cfCollect = set.ShowCpuFreq;
+                    cbCf.IsChecked = cfBefore;
+                }
+                if (cbTop != null)
+                {
+                    cbTop.IsChecked = true;
+                    topCollect = set.ShowCorePeak;
+                    cbTop.IsChecked = topBefore;
+                }
+                bool abbrOk = AppSettings.DefaultMetricName("cf") == "CS"
+                              && AppSettings.DefaultMetricName("top") == "CTOP";
+                // 默认（首次运行 / 恢复默认）只开「帧数 + 1% Low」，其余含 v1.2.5 新两项必须关
+                var def = new AppSettings();
+                bool defOnlyFps = def.ShowFps && def.ShowLowFps
+                    && !def.ShowCpu && !def.ShowMemory && !def.ShowVram && !def.ShowClock && !def.ShowGpu
+                    && !def.ShowCpuTemp && !def.ShowGpuTemp && !def.ShowFrameTime
+                    && !def.ShowCpuFreq && !def.ShowCorePeak;
+                bool newMetricsOk = cbCf != null && cbTop != null && cfCollect && topCollect && abbrOk && defOnlyFps;
+
+                string themeBefore = w.ThemeForAudit;
+                bool popupBefore = w.ThemePopupOpenForAudit;
+                bool popupOpened = w.OpenThemePopupForAudit();
+                w.UpdateLayout();
+                string dotModes = w.ThemeDotModesForAudit();
+                int dotCount = w.ThemeDotCountForAudit;
+                // 整个圆点图标都可点：在选区环内侧 / 圆点外侧的 padding 带上做真实命中测试
+                bool dotHitArea = w.ThemeDotHitAreaForAudit();
+                bool allThemes = true;
+                string brushKinds = "";
+                foreach (string mode in PerfOverlay.Views.PanelTheme.Modes)
+                {
+                    string got = w.SelectThemeForAudit(mode);
+                    if (got != mode) allThemes = false;
+                    w.UpdateLayout();
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+                        new Action(() => { }), System.Windows.Threading.DispatcherPriority.Render);
+                    string bk = w.PanelBrushKindsForAudit;
+                    if (bk.IndexOf("null", StringComparison.Ordinal) >= 0) allThemes = false;
+                    brushKinds = bk;
+                }
+                w.SelectThemeForAudit(themeBefore);
+                w.CloseThemePopupForAudit();
+                w.UpdateLayout();
+                bool popupClosed = !w.ThemePopupOpenForAudit;
+                double rim = w.PanelBorderThicknessForAudit;
+                bool unified = w.TitleBarTransparentForAudit
+                               && dotModes == "Aurora,Dusk,Latte,Mint,Sakura,Sea,Sky"
+                               && rim > 0;
+                bool panelThemeOk = allThemes && popupOpened && !popupBefore && popupClosed && unified
+                               && dotHitArea
+                               && dotCount == PerfOverlay.Views.PanelTheme.Modes.Length;
+                if (!newMetricsOk || !panelThemeOk) fails++;
+                sb.AppendLine(string.Format(
+                    "   v1.2.5 新指标 = 频率开关 {0} / 单核开关 {1} / 缩写 CS·CTOP {2} / 默认仅 FPS+Low {3} => {4}",
+                    cbCf != null ? (cfCollect ? "OK" : "FAIL") : "缺失",
+                    cbTop != null ? (topCollect ? "OK" : "FAIL") : "缺失",
+                    abbrOk ? "OK" : "FAIL",
+                    defOnlyFps ? "OK" : "FAIL",
+                    newMetricsOk ? "OK" : "FAIL"));
+                sb.AppendLine(string.Format(
+                    "   面板主题   = 七主题切换 {0} / 小窗 {1}（{2} 枚：{3}） / 整图热区 {4} / 标题栏无独立色块 {5} / 整窗包边 {6:0.0} / 画刷 {7} => {8}",
+                    allThemes ? "OK" : "FAIL", popupOpened ? "开" : "FAIL", dotCount, dotModes,
+                    dotHitArea ? "OK" : "FAIL",
+                    w.TitleBarTransparentForAudit ? "OK" : "FAIL", rim, brushKinds,
+                    panelThemeOk ? "OK" : "FAIL"));
+
+                // ---- 文字颜色（v1.2.5 第 2 轮最终口径）：
+                //      白（#FFFFFF，默认）+ 晴空到极光七套主题各自的文字色（显式锁定，不随面板主题变；
+                //      极光是渐变色点）+ 末尾「随主题」小按钮（跟随面板主题，极光 + 随主题 = 逐字渐变）；
+                //      整排色块放不下时由 Viewbox 整体等比缩小 ----
+                bool textFollowOk = false;
+                string tfPrev = w.TextColorForAudit;
+                string tfGot = "", tfHexBefore = "", tfHexAfter = "", tfExpBefore = "", tfExpAfter = "";
+                string presetBefore = "", presetAfter = "", auroraCols = "";
+                bool tfStored = false, presetOk = false, whiteOk = false, chipOk = false, auroraOk = false, fitOk = false;
+                bool paletteOk = false, beforeOk = false;
+                string beforeNote = "";
+                double rowScale = 0;
+                try
+                {
+                    var defT = new AppSettings();
+                    bool defWhite = defT.TextColor == "#FFFFFF"
+                                    && !PerfOverlay.Views.PanelTheme.IsTextFollow(defT.TextColor);
+                    tfGot = w.SelectTextColorForAudit(PerfOverlay.Views.PanelTheme.TextFollow);
+                    w.UpdateLayout();
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+                        new Action(() => { }), System.Windows.Threading.DispatcherPriority.Render);
+                    tfStored = tfGot == PerfOverlay.Views.PanelTheme.TextFollow;
+                    tfHexBefore = w.ThemeSwatchHexForAudit;
+                    var cBefore = PerfOverlay.Views.PanelTheme.TextColor(themeBefore);
+                    tfExpBefore = string.Format("#{0:X2}{1:X2}{2:X2}", cBefore.R, cBefore.G, cBefore.B);
+                    chipOk = w.FollowChipIsButtonForAudit && w.FollowChipActiveForAudit;
+
+                    // 预设色块：换主题前 / 后都等于该主题的预设色，且白块恒为 #FFFFFF
+                    presetBefore = w.PresetSwatchesForAudit;
+                    whiteOk = w.WhiteSwatchForAudit == "#FFFFFF";
+
+                    string other = string.Equals(themeBefore, PerfOverlay.Views.PanelTheme.Sky, StringComparison.OrdinalIgnoreCase)
+                        ? PerfOverlay.Views.PanelTheme.Sakura : PerfOverlay.Views.PanelTheme.Sky;
+                    w.SelectThemeForAudit(other);
+                    w.UpdateLayout();
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+                        new Action(() => { }), System.Windows.Threading.DispatcherPriority.Render);
+                    tfHexAfter = w.ThemeSwatchHexForAudit;
+                    var cAfter = PerfOverlay.Views.PanelTheme.TextColor(other);
+                    tfExpAfter = string.Format("#{0:X2}{1:X2}{2:X2}", cAfter.R, cAfter.G, cAfter.B);
+                    presetAfter = w.PresetSwatchesForAudit;
+                    // 七档显式预设 = 七套主题的文字色（锁死，不随面板主题变），
+                    // 极光是渐变色点；换面板主题后色块应保持原样。
+                    paletteOk = presetBefore == PresetSwatchExpect()
+                                && presetAfter == presetBefore
+                                && PresetPaletteOk();
+                    presetOk = paletteOk;
+
+                    // 极光 + 随主题：按钮预览点改成渐变色点（色标四段：粉 / 蓝 / 薄荷 / 奶油）
+                    if (string.Equals(w.SelectThemeForAudit(PerfOverlay.Views.PanelTheme.Aurora),
+                                      PerfOverlay.Views.PanelTheme.Aurora, StringComparison.OrdinalIgnoreCase))
+                    {
+                        w.UpdateLayout();
+                        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
+                            new Action(() => { }), System.Windows.Threading.DispatcherPriority.Render);
+                        auroraCols = w.FollowChipColorsForAudit;
+                        var parts = auroraCols.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                        var uniq = new System.Collections.Generic.HashSet<string>();
+                        foreach (string p in parts) uniq.Add(p);
+                        var stops = PerfOverlay.Views.PanelTheme.AuroraTextStops();
+                        string firstExp = "", lastExp = "";
+                        if (stops != null && stops.Count > 0)
+                        {
+                            var fc = stops[0].Color; var lc = stops[stops.Count - 1].Color;
+                            firstExp = string.Format("#{0:X2}{1:X2}{2:X2}", fc.R, fc.G, fc.B);
+                            lastExp = string.Format("#{0:X2}{1:X2}{2:X2}", lc.R, lc.G, lc.B);
+                        }
+                        auroraOk = parts.Length >= 2 && uniq.Count >= 2
+                                   && parts[0] == firstExp && parts[parts.Length - 1] == lastExp;
+                    }
+
+                    w.SelectThemeForAudit(themeBefore);
+                    w.UpdateLayout();
+                    // 当前面板主题是炫彩时，「随主题」预览点是渐变色点而不是单色：
+                    // 此时比首末两色是否对齐色标（与下面 auroraOk 同一口径），不能拿单色 TextColor 硬比。
+                    beforeOk = tfHexBefore == tfExpBefore;
+                    if (!beforeOk && PerfOverlay.Views.PanelTheme.IsAurora(themeBefore))
+                    {
+                        var p0 = w.FollowChipColorsForAudit.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                        var st0 = PerfOverlay.Views.PanelTheme.AuroraTextStops();
+                        if (p0.Length >= 2 && st0 != null && st0.Count > 0)
+                        {
+                            var f0 = st0[0].Color; var l0 = st0[st0.Count - 1].Color;
+                            string ef = string.Format("#{0:X2}{1:X2}{2:X2}", f0.R, f0.G, f0.B);
+                            string el = string.Format("#{0:X2}{1:X2}{2:X2}", l0.R, l0.G, l0.B);
+                            beforeOk = p0[0] == ef && p0[p0.Length - 1] == el;
+                            beforeNote = "（炫彩渐变点 " + p0[0] + "…" + p0[p0.Length - 1] + "）";
+                        }
+                    }
+                    textFollowOk = defWhite && tfStored && beforeOk && tfHexAfter == tfExpAfter
+                                   && tfHexBefore != tfHexAfter && w.SwatchCountForAudit == 8
+                                   && presetOk && whiteOk && chipOk;
+                    fitOk = w.ColorRowFitsForAudit && w.ColorRowScaleForAudit <= 1.01;
+                    rowScale = w.ColorRowScaleForAudit;
+                    w.SelectTextColorForAudit(tfPrev);
+                    w.UpdateLayout();
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine("   文字色随主题   = 异常 " + ex.Message);
+                }
+                if (!textFollowOk) fails++;
+                if (!presetOk) fails++;
+                if (!auroraOk) fails++;
+                if (!fitOk) fails++;
+                sb.AppendLine(string.Format(
+                    "   文字色随主题 = 选随主题存 theme {0} / 按钮预览 {1}（{2}→{3}，期望 {4}→{5}）{8} / 色板 {6} 枚 => {7}",
+                    tfStored ? "OK" : "FAIL", beforeOk && tfHexAfter == tfExpAfter && tfHexBefore != tfHexAfter ? "OK" : "FAIL",
+                    tfHexBefore, tfHexAfter, tfExpBefore, tfExpAfter, w.SwatchCountForAudit,
+                    textFollowOk ? "OK" : "FAIL", beforeNote));
+                sb.AppendLine(string.Format(
+                    "   预设色 = 白 + 七主题文字色 [{0}] / 切面板主题后不变 [{1}] / 与主题文字色一致 {2} / 白块 {3} / 按钮是Button {4} => {5}",
+                    presetBefore, presetAfter, paletteOk ? "OK" : "FAIL",
+                    whiteOk ? "#FFFFFF" : "FAIL", chipOk ? "选中态" : "FAIL",
+                    presetOk && whiteOk && chipOk ? "OK" : "FAIL"));
+                sb.AppendLine(string.Format(
+                    "   极光渐变字 = 按钮预览渐变点 [{0}] 首末色对齐色标 => {1}",
+                    auroraCols, auroraOk ? "OK" : "FAIL"));
+                sb.AppendLine(string.Format(
+                    "   色块行缩放 = 右端不出列 {0} / 缩放 {1:0.000}（≤1.000 才需要缩）=> {2}",
+                    w.ColorRowFitsForAudit ? "OK" : "FAIL", rowScale, fitOk ? "OK" : "FAIL"));
+            }
+
             // ---- v1.2.0 三项新功能：拖动排序 / 自定义显示名 / 全屏自动隐藏 ----
             // 规矩是「当次新增的每一项都要有断言」。这三项都不改界面尺寸，
             // 截图和排版数字都不会动，只能靠来回改一遍再读回来定案。
@@ -2626,7 +2890,8 @@ namespace PerfOverlay
                 bool[] showBefore =
                 {
                     set.ShowFps, set.ShowLowFps, set.ShowFrameTime, set.ShowCpu, set.ShowMemory,
-                    set.ShowVram, set.ShowGpu, set.ShowCpuTemp, set.ShowGpuTemp, set.ShowClock
+                    set.ShowVram, set.ShowGpu, set.ShowCpuTemp, set.ShowGpuTemp, set.ShowClock,
+                    set.ShowCpuFreq, set.ShowCorePeak
                 };
 
                 var seqBefore = set.OrderedKeys();
@@ -2634,9 +2899,9 @@ namespace PerfOverlay
                 var seqAfter = w.MoveMetricForAudit(movedKey, 0);
 
                 // 1) 顺序：界面上第一位变了、设置里也变了、面板顺序与设置逐项一致
-                bool orderMoved = seqAfter.Length == 10 && seqAfter[0] == movedKey;
+                bool orderMoved = seqAfter.Length == 12 && seqAfter[0] == movedKey;
                 var seqSaved = set.OrderedKeys();
-                bool orderSaved = seqSaved.Count == 10 && seqSaved[0] == movedKey;
+                bool orderSaved = seqSaved.Count == 12 && seqSaved[0] == movedKey;
                 var orderFromPanel = w.MetricOrderForAudit;
                 bool orderMatchesPanel = orderFromPanel.Length == seqSaved.Count;
                 for (int i = 0; i < orderFromPanel.Length && orderMatchesPanel; i++)
@@ -2660,6 +2925,7 @@ namespace PerfOverlay
                 set.ColumnLayout = false;
                 set.ShowFps = set.ShowLowFps = set.ShowFrameTime = set.ShowCpu = set.ShowMemory = true;
                 set.ShowVram = set.ShowGpu = set.ShowCpuTemp = set.ShowGpuTemp = set.ShowClock = true;
+                set.ShowCpuFreq = set.ShowCorePeak = true;
 
                 var ov = new OverlayWindow();
                 ov.ApplySettings(set, true);
@@ -2711,15 +2977,16 @@ namespace PerfOverlay
                 //    这一条走 LiveDragForAudit —— 内部就是真实拖动用的 BeginDrag /
                 //    SetPreviewOrder / Reordered，只是坐标由探针喂进来。
                 var host = w.MetricHostElement;
-                double cellW = host.ActualWidth / 2.0, cellH = host.ActualHeight / 5.0;
+                int metricRows = (w.MetricModules().Length + 1) / 2;
+                double cellW = host.ActualWidth / 2.0, cellH = host.ActualHeight / metricRows;
                 var preLive = set.OrderedKeys();
                 int srcPos = preLive.IndexOf("clock");
-                int srcPhysical = srcPos < 5 ? srcPos * 2 : (srcPos - 5) * 2 + 1;
+                int srcPhysical = srcPos < metricRows ? srcPos * 2 : (srcPos - metricRows) * 2 + 1;
                 var from = new System.Windows.Point((srcPhysical % 2 + 0.5) * cellW,
                                                     (srcPhysical / 2 + 0.5) * cellH);
                 var to = new System.Windows.Point(cellW * 0.5, cellH * 0.5);
                 var seqLive = w.LiveDragForAudit("clock", from, to);
-                bool liveOrder = seqLive.Length == 10 && seqLive[0] == "clock"
+                bool liveOrder = seqLive.Length == 12 && seqLive[0] == "clock"
                                  && set.OrderedKeys()[0] == "clock";
                 string handleProbe = w.DragHandleProbeForAudit("fps");
                 bool handleOk = handleProbe == "ok";
@@ -2735,7 +3002,7 @@ namespace PerfOverlay
                 // 判据按内容顶边算，且带 6 DIP 死区，所以点必须真正深入目标格才该换位。
                 System.Func<int, System.Windows.Point> cellTopLeft = pos =>
                 {
-                    int phys = pos < 5 ? pos * 2 : (pos - 5) * 2 + 1;
+                    int phys = pos < metricRows ? pos * 2 : (pos - metricRows) * 2 + 1;
                     return new System.Windows.Point((phys % 2) * cellW,
                                                     (phys / 2) * cellH + 8.0);
                 };
@@ -2744,7 +3011,7 @@ namespace PerfOverlay
                 {
                     cellTopLeft(3), cellTopLeft(1), cellTopLeft(2)
                 }, zeroGrab);
-                bool roundTrip = seqBack.Length == 10 && seqBack[1] == "low"
+                bool roundTrip = seqBack.Length == 12 && seqBack[1] == "low"
                                  && seqBack[2] == "cpu" && seqBack[3] == "ft";
 
                 // 7) 用户原场景：从上到下 cpu / FT / 内存，把内存拖到 FT 上方。
@@ -2759,7 +3026,7 @@ namespace PerfOverlay
                 {
                     cellTopLeft(4), cellTopLeft(3)
                 }, lowGrab);
-                bool grabNeutral = seqMem.Length == 10 && seqMem[2] == "cpu"
+                bool grabNeutral = seqMem.Length == 12 && seqMem[2] == "cpu"
                                    && seqMem[3] == "mem" && seqMem[4] == "ft";
 
                 // 8) 真实收尾链路：抓在开关文字区起手，抬起必须真的落地。
@@ -2821,6 +3088,7 @@ namespace PerfOverlay
                 set.ShowMemory = showBefore[4]; set.ShowVram = showBefore[5];
                 set.ShowGpu = showBefore[6]; set.ShowCpuTemp = showBefore[7];
                 set.ShowGpuTemp = showBefore[8]; set.ShowClock = showBefore[9];
+                set.ShowCpuFreq = showBefore[10]; set.ShowCorePeak = showBefore[11];
                 w.RebuildMetricOrderForAudit();
                 w.RefreshMetricNamesForAudit();
             }
@@ -2888,11 +3156,11 @@ namespace PerfOverlay
         {
             string[] diag =
             {
-                "--selftest", "--measure", "--measure-settings", "--screen-audit", "--shot", "--live-shot",
+                "--selftest", "--measure", "--measure-settings", "--material-shot", "--screen-audit", "--shot", "--live-shot",
                 "--readme-shot", "--menu-shot", "--window-audit", "--theme-probe", "--align",
                 "--tray-menu", "--tray-icon-test", "--hotkey-test", "--latency-test",
                 "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay",
-                "--log-rotate-test"
+                "--log-rotate-test", "--settings-mem", "--mem-watch"
             };
             foreach (var a in args)
             {
@@ -3743,6 +4011,7 @@ namespace PerfOverlay
                 s.ShowCpu = s.ShowMemory = s.ShowFps = s.ShowLowFps = s.ShowVram = true;
                 s.ShowClock = s.ShowGpu = s.ShowCpuTemp = s.ShowGpuTemp = true;   // 全开才量得到最宽的极端情况
                 s.ShowFrameTime = true;                                           // 九项全开，宽度取最坏情况
+                s.ShowCpuFreq = s.ShowCorePeak = true;                           // v1.2.5 新增两项一并全开
                 s.SizeMode = size;
                 s.OffsetX = s.OffsetY = 0;
                 // 形态必须在这里钉死：下面量的是横排（墨迹缝、裁切），
@@ -3770,6 +4039,8 @@ namespace PerfOverlay
                     GpuOk = true, GpuPercent = 37, GpuDetail = "gpu",
                     TempCpuOk = true, TempCpuC = 65,
                     TempGpuOk = true, TempGpuC = 58,
+                    CpuFreqOk = true, CpuFreqMhz = 3949, CpuFreqBaseMhz = 3501, CpuFreqPerfPct = 112.8,
+                    CorePeakOk = true, CorePeakPercent = 87, CorePeakIndex = 3, CorePeakTotalPercent = 42, CorePeakCount = 12,
                     ClockText = "21:45",
                 });
                 ov.UpdateLayout();
@@ -3992,6 +4263,119 @@ namespace PerfOverlay
                 sb.AppendLine();
 
                 pv.Close();
+
+                // ---- 文字色随主题 + 预设色随主题 + 极光逐字渐变（v1.2.5 第 2 轮）----
+                // 1) 随主题：浮窗文字色 = 当前面板主题的 PanelTheme<X>Text；换主题跟着换；切回白即纯白。
+                // 2) 预设（黄 #FFD84D）：浮窗实际文字色 = 当前主题的预设色，换主题跟着换。
+                // 3) 极光 + 随主题：浮窗数值 / 标签逐字取极光渐变色标（首字首色、末字末色）。
+                {
+                    var ts = new AppSettings();
+                    bool defWhite = ts.TextColor == "#FFFFFF"
+                                    && !PerfOverlay.Views.PanelTheme.IsTextFollow(ts.TextColor);
+                    ts.ShowFps = true;
+                    ts.ShowLowFps = false;
+                    ts.TextColor = PerfOverlay.Views.PanelTheme.TextFollow;
+                    ts.PanelTheme = PerfOverlay.Views.PanelTheme.Sakura;
+
+                    var fv = new OverlayWindow();
+                    fv.ApplySettings(ts, true);
+                    fv.Opacity = 0;
+                    fv.Show();
+                    fv.UpdateLayout();
+                    string sakFill = fv.ValueFillOf("fps");
+                    string sakExp = PerfOverlay.Views.PanelTheme.TextColor(PerfOverlay.Views.PanelTheme.Sakura).ToString();
+
+                    ts.PanelTheme = PerfOverlay.Views.PanelTheme.Sky;
+                    fv.ApplySettings(ts, true);
+                    fv.UpdateLayout();
+                    string skyFill = fv.ValueFillOf("fps");
+                    string skyExp = PerfOverlay.Views.PanelTheme.TextColor(PerfOverlay.Views.PanelTheme.Sky).ToString();
+
+                    // 七档显式预设：选「晴空」后文字色锁定晴空文字色，面板换樱粉也不变；
+                    // 「随主题」才跟着面板主题走（上面的 sakFill / skyFill 已验证）。
+                    ts.TextColor = PerfOverlay.Views.PanelTheme.PresetSlots[0]; // sky
+                    ts.PanelTheme = PerfOverlay.Views.PanelTheme.Sky;
+                    fv.ApplySettings(ts, true);
+                    fv.UpdateLayout();
+                    string preSky = fv.ValueFillOf("fps");
+                    string preSkyExp = PerfOverlay.Views.PanelTheme.TextColor(
+                        PerfOverlay.Views.PanelTheme.Sky).ToString();
+                    ts.PanelTheme = PerfOverlay.Views.PanelTheme.Sakura;
+                    fv.ApplySettings(ts, true);
+                    fv.UpdateLayout();
+                    string preSak = fv.ValueFillOf("fps");
+
+                    // 选「极光」预设：不管面板主题是什么，都按极光色标逐字渐变
+                    ts.TextColor = "aurora";
+                    ts.PanelTheme = PerfOverlay.Views.PanelTheme.Sky;
+                    fv.ApplySettings(ts, true);
+                    fv.UpdateLayout();
+                    bool auroraPresetGrad = fv.ValueHasGradientForAudit("fps");
+                    string[] aurPresetVal = fv.ValueCharColorsForAudit("fps");
+                    var apStops = PerfOverlay.Views.PanelTheme.AuroraTextStops();
+                    string ap0 = "", ap1 = "";
+                    if (apStops != null && apStops.Count > 0)
+                    {
+                        var c0 = apStops[0].Color; var c1 = apStops[apStops.Count - 1].Color;
+                        ap0 = "#FF" + c0.R.ToString("X2") + c0.G.ToString("X2") + c0.B.ToString("X2");
+                        ap1 = "#FF" + c1.R.ToString("X2") + c1.G.ToString("X2") + c1.B.ToString("X2");
+                    }
+                    bool auroraPresetOk = auroraPresetGrad && aurPresetVal.Length >= 2
+                                          && aurPresetVal[0] == ap0 && aurPresetVal[aurPresetVal.Length - 1] == ap1;
+                    bool presetOk = preSky == preSkyExp && preSak == preSkyExp && PresetPaletteOk()
+                                    && auroraPresetOk;
+
+                    // 极光 + 随主题：逐字渐变（占位 "N/A" 三位 → 首 / 中 / 末三色）
+                    ts.TextColor = PerfOverlay.Views.PanelTheme.TextFollow;
+                    ts.PanelTheme = PerfOverlay.Views.PanelTheme.Aurora;
+                    fv.ApplySettings(ts, true);
+                    fv.UpdateLayout();
+                    string[] aurVal = fv.ValueCharColorsForAudit("fps");
+                    string[] aurLbl = fv.LabelCharColorsForAudit("fps");
+                    bool aurHasGrad = fv.ValueHasGradientForAudit("fps");
+                    var stops = PerfOverlay.Views.PanelTheme.AuroraTextStops();
+                    string a0 = "", a1 = "";
+                    if (stops != null && stops.Count > 0)
+                    {
+                        var c0 = stops[0].Color; var c1 = stops[stops.Count - 1].Color;
+                        a0 = "#FF" + c0.R.ToString("X2") + c0.G.ToString("X2") + c0.B.ToString("X2");
+                        a1 = "#FF" + c1.R.ToString("X2") + c1.G.ToString("X2") + c1.B.ToString("X2");
+                    }
+                    bool auroraOk = aurHasGrad && aurVal.Length >= 2 && aurVal[0] == a0 && aurVal[aurVal.Length - 1] == a1;
+                    bool labelOk = aurLbl.Length >= 2 && aurLbl[0] == ("#E6" + a0.Substring(3))
+                                   && aurLbl[aurLbl.Length - 1] == ("#E6" + a1.Substring(3));
+
+                    // 非极光主题下（切回晴空 + 随主题）渐变必须摘掉，回到单色
+                    ts.PanelTheme = PerfOverlay.Views.PanelTheme.Sky;
+                    fv.ApplySettings(ts, true);
+                    fv.UpdateLayout();
+                    bool gradOff = !fv.ValueHasGradientForAudit("fps") && fv.ValueCharColorsForAudit("fps").Length == 0;
+
+                    ts.TextColor = "#FFFFFF";
+                    fv.ApplySettings(ts, true);
+                    fv.UpdateLayout();
+                    string whiteFill = fv.ValueFillOf("fps");
+
+                    bool followOk = defWhite && sakFill == sakExp && skyFill == skyExp
+                                    && sakFill != skyFill && whiteFill == "#FFFFFFFF"
+                                    && presetOk && auroraOk && labelOk && gradOff;
+                    if (!followOk) fails++;
+                    sb.AppendLine(string.Format(
+                        "   文字色随主题: 默认白 {0} / 樱粉 {1} / 晴空 {2} / 切回白 {3} => {4}",
+                        defWhite ? "OK" : "FAIL",
+                        sakFill == sakExp ? "OK" : "FAIL", skyFill == skyExp ? "OK" : "FAIL",
+                        whiteFill == "#FFFFFFFF" ? "OK" : "FAIL", followOk ? "OK" : "FAIL"));
+                    sb.AppendLine(string.Format(
+                        "   预设色(锁定): 选晴空预设 晴空面板 {0} / 樱粉面板 {1}（均期望 {2}）/ 七主题配色 {3} / 极光预设渐变 {4} => {5}",
+                        preSky, preSak, preSkyExp, PresetPaletteOk() ? "OK" : "FAIL",
+                        auroraPresetOk ? "OK" : "FAIL", presetOk ? "OK" : "FAIL"));
+                    sb.AppendLine(string.Format(
+                        "   极光渐变字: 数值 [{0}]（期望首 {1} 末 {2}）/ 标签 [{3}] 透明度 E6 / 切回晴空摘渐变 {4} => {5}",
+                        string.Join(" ", aurVal), a0, a1, string.Join(" ", aurLbl),
+                        gradOff ? "OK" : "FAIL", auroraOk && labelOk && gradOff ? "OK" : "FAIL"));
+                    sb.AppendLine();
+                    fv.Close();
+                }
             }
 
             sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
@@ -4360,6 +4744,7 @@ namespace PerfOverlay
             string oldHotkey = _settings != null ? (_settings.Hotkey ?? "") : "";
             string oldTheme = _settings != null ? (_settings.Theme ?? "") : "";
             string oldLang = _settings != null ? (_settings.Language ?? "") : "";
+            string oldPanelTheme = _settings != null ? (_settings.PanelTheme ?? "") : "";
             // OffsetX/OffsetY 是浮窗的拖动/贴角状态，面板 Bind 时的克隆里不会更新它；
             // 不带回的话，第二次开关会用 Bind 时的旧偏移覆盖浮窗当前位置，
             // 既让复位判错档位，又会在存盘时把旧偏移写进 settings.json。
@@ -4383,14 +4768,33 @@ namespace PerfOverlay
                 || cfg.ShowVram != _settings.ShowVram
                 || cfg.ShowClock != _settings.ShowClock || cfg.ShowGpu != _settings.ShowGpu
                 || cfg.ShowCpuTemp != _settings.ShowCpuTemp || cfg.ShowGpuTemp != _settings.ShowGpuTemp
+                || cfg.ShowCpuFreq != _settings.ShowCpuFreq || cfg.ShowCorePeak != _settings.ShowCorePeak
                 || cfg.SizeMode != _settings.SizeMode
                 || cfg.TextColor != _settings.TextColor
                 || cfg.ShowOutline != _settings.ShowOutline
                 || cfg.ColumnLayout != _settings.ColumnLayout;
 
+            // 文字色选「随主题」时，换面板主题或切明暗都要重建浮窗（文字色 = 当前主题的 Text 色；
+            // 极光还随明暗换渐变色标）；七档显式预设锁死某主题的文字色，换面板主题不用重建，
+            // 只有切明暗时「极光预设」的渐变色标会换，需要重建。
+            bool panelThemeChanged = !string.Equals(cfg.PanelTheme, _settings.PanelTheme, StringComparison.OrdinalIgnoreCase);
+            bool themeChanged = !string.Equals(cfg.Theme, _settings.Theme, StringComparison.OrdinalIgnoreCase);
+            if (PerfOverlay.Views.PanelTheme.IsTextFollow(cfg.TextColor)
+                && (panelThemeChanged || themeChanged))
+                rowsChanged = true;
+            if (PerfOverlay.Views.PanelTheme.IsPreset(cfg.TextColor) && themeChanged)
+                rowsChanged = true;
+
             _settings = cfg;
             _overlay.ApplySettings(cfg, rowsChanged);
             if (_host != null) _host.ApplySettings(cfg);
+
+            // 面板主题（晴空 / 薄荷 / … / 极光）：托盘右键菜单默认跟随面板主题，
+            // 换了主题要重建菜单（旧菜单是上一次主题的调色板）；浮窗右键菜单在打开前自己刷新。
+            if (!string.Equals(oldPanelTheme, cfg.PanelTheme ?? "", StringComparison.OrdinalIgnoreCase))
+            {
+                try { BuildTrayMenu(); } catch (Exception) { }
+            }
 
             // 主题：面板自己已经换过了（点了就生效），这里补的是面板管不到的
             // 托盘菜单与托盘图标（NotifyIcon 是 WinForms，读不到 WPF 的 DynamicResource）。
@@ -4501,20 +4905,10 @@ namespace PerfOverlay
         /// </summary>
         private void ReclaimSettingsMemory()
         {
-            System.Threading.Tasks.Task.Run(() =>
-            {
-                try
-                {
-                    GC.Collect(2, GCCollectionMode.Forced, true, false);
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect(2, GCCollectionMode.Forced, true, false);
-                }
-                catch (Exception) { }
-                // 不在这里读 _settingsWin 判断「是否又打开了」：跨线程读 UI 字段可能读到旧值，
-                // 恰好会把该做的修剪跳过（实测就是窗口关了 WS 没降）。就算这一瞬间又打开面板，
-                // 多推一次页也只是下一帧几十次软缺页，无所谓。
-                MemProbe.TrimWorkingSet();
-            });
+            // 不在这里读 _settingsWin 判断「是否又打开了」：跨线程读 UI 字段可能读到旧值，
+            // 恰好会把该做的修剪跳过（实测就是窗口关了 WS 没降）。就算这一瞬间又打开面板，
+            // 多推一次页也只是下一帧几十次软缺页，无所谓。
+            RunReclaim("设置面板关闭后", 700);
         }
 
         // ==================================================================
@@ -4640,9 +5034,83 @@ namespace PerfOverlay
         }
 
         /// <summary>
+        /// 启动后的工作集回收：每次启动，WPF / XAML / 字体 / PresentMon / 各采集探针
+        /// 初始化时会一口气把二三十 MB 的页读进工作集，这些初始化页面之后再也用不到，
+        /// 却一直挂在「专用工作集」里 —— 表现为任务管理器「内存」列从启动起就是 35 MB 上下，
+        /// 只有隐藏浮窗或开关一次设置面板才会掉下去；可见态冷启动此前没有回收路径。
+        /// 启动稳定后做一次 GC + 修剪：实测 PWS 35.5 → 1.7 MB，之后随运行回到 10 MB 上下。
+        /// 分两遍：8 秒收主量，30 秒补收采集首帧 / 主题刷新那时才读进来的页。
+        /// 与隐藏回收（RunHideTrim）/ 面板关闭回收（ReclaimSettingsMemory）互不依赖；
+        /// 浮窗已隐藏或设置面板开着就跳过，交给它们各自那条路径。
+        /// </summary>
+        private void ScheduleStartupTrim()
+        {
+            _startupTrimPass = 0;
+            if (_startupTrimTimer == null)
+            {
+                _startupTrimTimer = new DispatcherTimer();
+                _startupTrimTimer.Tick += (s, a) => OnStartupTrimTick();
+            }
+            _startupTrimTimer.Stop();
+            _startupTrimTimer.Interval = TimeSpan.FromMilliseconds(8000);
+            _startupTrimTimer.Start();
+        }
+
+        private void OnStartupTrimTick()
+        {
+            bool allowed = _settings != null && _settings.OverlayVisible
+                           && (_settingsWin == null || !_settingsWin.IsVisible);
+            if (allowed)
+            {
+                _startupTrimPass++;
+                RunReclaim("启动后");
+            }
+            else if (_startupTrimPass == 0)
+            {
+                // 第一遍就撞上隐藏 / 面板开着：那两条路径自己会回收，这条收工
+                _startupTrimTimer.Stop();
+                return;
+            }
+
+            if (_startupTrimPass == 1)
+            {
+                _startupTrimTimer.Interval = TimeSpan.FromMilliseconds(22000);  // 距启动 30 秒补一遍
+                _startupTrimTimer.Start();
+                return;
+            }
+            _startupTrimTimer.Stop();
+        }
+
+        /// <summary>后台做一次「Gen2 GC → 等工作集修剪」：顺序不能反，不先回收就修剪
+        /// 等于把还活着的对象一起换出去。修剪（EmptyWorkingSet）只把页推回分页文件、
+        /// 不减提交量，任务管理器的「内存」列（专用工作集）才会跟着掉。</summary>
+        private void RunReclaim(string where, int delayMs = 0)
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                // 面板关闭时 WPF 还在 UI 线程拆可视树 / 释放渲染资源，立刻修剪等于
+                // 拆到一半又读回一批页（实测 App 路径当时停在 29 MB，手动 GC+修剪能到 11 MB）。
+                // 等拆完再收一次。
+                if (delayMs > 0)
+                {
+                    try { System.Threading.Thread.Sleep(delayMs); } catch (Exception) { }
+                }
+                try
+                {
+                    GC.Collect(2, GCCollectionMode.Forced, true, false);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2, GCCollectionMode.Forced, true, false);
+                }
+                catch (Exception) { }
+                MemProbe.TrimWorkingSet();
+                LogInfo("Trim", where + "完成一次回收 + 工作集修剪");
+            });
+        }
+
+        /// <summary>
         /// 先 GC 再修剪工作集，顺序不能反：不先回收就修剪，等于把还活着的对象一起换出去，
-        /// 下一帧又全读回来。两件事都只在浮窗不可见时做 —— 可见时每秒重绘，
-        /// 修剪会让系统反复换页，越修越卡。
+        /// 下一帧又全读回来。只在浮窗不可见时做 —— 可见时反复修剪会让系统反复换页，
+        /// 越修越卡（启动那次只剪一刀，实测能保持住，见 ScheduleStartupTrim）。
         /// 实测：WS 90 → 9 MB，Private 只掉那部分真垃圾（81 → 76），不虚报效果。
         /// </summary>
         private void RunHideTrim()
@@ -4707,7 +5175,7 @@ namespace PerfOverlay
             string textStartupOff = L10n.T("L.TrayStartupOff");
             string textExit = L10n.T("L.CtxExit");
 
-            var palette = ThemeManager.MenuPalette.Current();
+            var palette = ThemeManager.MenuPalette.Current(_settings == null ? null : _settings.PanelTheme);
             var menu = new Forms.ContextMenuStrip
             {
                 ShowImageMargin = false,
@@ -4876,7 +5344,7 @@ namespace PerfOverlay
             if (_trayMenu == null) return;
             try
             {
-                var p = ThemeManager.MenuPalette.Current();
+                var p = ThemeManager.MenuPalette.Current(_settings == null ? null : _settings.PanelTheme);
                 _trayMenu.Renderer = new MenuRenderer(p);
                 _trayMenu.BackColor = p.Back;
                 _trayMenu.ForeColor = p.Text;

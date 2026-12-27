@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -172,14 +172,14 @@ namespace PerfOverlay.Services
             // 1) 老配置（一个键都没有）：顺序必须回落到内置 10 项、名字必须回落到默认名
             var old = read("{\"ShowFps\":true}");
             var oldKeys = old.OrderedKeys();
-            check("老配置 → 顺序仍有 10 项", oldKeys.Count == 10, string.Join(",", oldKeys.ToArray()));
+            check("老配置 → 顺序仍有 12 项", oldKeys.Count == 12, string.Join(",", oldKeys.ToArray()));
             check("老配置 → 显示名回落默认", old.DisplayName("fps") == "FPS" && old.DisplayName("low") == "low(1%)",
                 old.DisplayName("fps") + " / " + old.DisplayName("low"));
 
             // 2) 脏数据：白名单外的键要丢掉、重复的要去重、缺的项要补到末尾
             var dirty = read("{\"ItemOrder\":\" Foo,gt, ,gt,cpu\"}");
             var dirtyKeys = dirty.OrderedKeys();
-            check("脏顺序 → 过滤+去重+补全", dirtyKeys.Count == 10
+            check("脏顺序 → 过滤+去重+补全", dirtyKeys.Count == 12
                 && dirtyKeys[0] == "gt" && dirtyKeys[1] == "cpu"
                 && dirtyKeys.IndexOf("foo") < 0,
                 string.Join(",", dirtyKeys.ToArray()));
@@ -192,7 +192,7 @@ namespace PerfOverlay.Services
             var back = read(json);
             var backKeys = back.OrderedKeys();
             check("顺序往返一致", backKeys[0] == "clock" && backKeys[1] == "gt" && backKeys[2] == "fps"
-                && backKeys.Count == 10, string.Join(",", backKeys.ToArray()));
+                && backKeys.Count == 12, string.Join(",", backKeys.ToArray()));
             check("显示名往返一致", back.DisplayName("gt") == "显存温度", back.DisplayName("gt"));
 
             // 4) 清空自定义名要能回到默认（用户把输入框删空时的路径）
@@ -522,6 +522,37 @@ namespace PerfOverlay.Services
                     + "  利用率 = " + (uOk ? string.Format("{0:0.0}%", nvU) : "不可读"));
             }
             nv.Dispose();
+            w("");
+
+            // 1.2.5：CPU 有效频率（降频观察）与单核峰值 TOP 的探针自证
+            w("--- CPU 频率 (PDH Processor Frequency × % Processor Performance) ---");
+            var cf = new CpuFreqProbe();
+            for (int i = 0; i < 2; i++)
+            {
+                double mhz, baseMhz, perfPct;
+                bool cfOk = cf.TrySample(out mhz, out baseMhz, out perfPct);
+                w(string.Format("  采样{0}: {1}", i + 1,
+                    cfOk ? string.Format("{0:0} MHz = 标称 {1:0} MHz × {2:0.0}%", mhz, baseMhz, perfPct)
+                         : "失败 " + (cf.Status ?? "(无详情)")));
+                if (i == 0) Thread.Sleep(600);
+            }
+            cf.Dispose();
+            w("");
+
+            w("--- 单核峰值 (NtQuerySystemInformation SystemProcessorPerformanceInformation) ---");
+            var cl = new CoreLoadProbe();
+            for (int i = 0; i < 2; i++)
+            {
+                double max, avg;
+                int idx, cnt;
+                bool clOk = cl.TrySample(out max, out idx, out avg, out cnt);
+                w(string.Format("  采样{0}: {1}", i + 1,
+                    clOk ? string.Format("核{0} {1:0}%  平均 {2:0}%  {3} 逻辑核", idx, max, avg, cnt)
+                         : "失败（首个周期无差值）"));
+                if (i == 0) Thread.Sleep(600);
+            }
+            w("  逻辑核数: " + cl.CoreCount);
+            cl.Dispose();
             w("");
 
             w("--- 帧统计算法自证（1% Low） ---");

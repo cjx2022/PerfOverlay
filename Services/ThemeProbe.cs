@@ -95,6 +95,41 @@ namespace PerfOverlay.Services
                     menuNodes, menuHard, menuWorst));
                 if (menuNodes == 0 || menuHard > 0) fails++;
 
+                // ---- v1.2.5：右键菜单默认跟随面板主题（7 套逐个核对）----
+                // WinForms 托盘菜单：底色必须等于该主题 Bg，文字 / 选中文字对比度达标（浅底深字、深底浅字）；
+                // WPF 浮窗右键菜单：ApplySettings 后本地资源 MenuBg 必须就是该主题底色。
+                bool menuFollow = true;
+                double followTextWorst = 99, followSelWorst = 99;
+                foreach (string pm in PanelTheme.Modes)
+                {
+                    var pal = ThemeManager.MenuPalette.Current(pm);
+                    var pbg = PanelTheme.SurfaceColor(pm);
+                    var gdi = System.Drawing.Color.FromArgb(pbg.R, pbg.G, pbg.B);
+                    double rText = Contrast(Wpf(pal.Text), Wpf(pal.Back));
+                    double rSel = Contrast(Wpf(pal.TextSelected), Wpf(pal.Hover));
+                    if (pal.Back.ToArgb() != gdi.ToArgb()) menuFollow = false;
+                    if (rText < AaMin || rSel < HardMin) menuFollow = false;
+                    if (rText < followTextWorst) followTextWorst = rText;
+                    if (rSel < followSelWorst) followSelWorst = rSel;
+
+                    var ms = new AppSettings();
+                    ms.PanelTheme = pm;
+                    ov.ApplySettings(ms, false);
+                    ov.CtxMenuForProbe.IsOpen = false;
+                    ov.OpenMenuAt(20, 20);
+                    ov.UpdateLayout();
+                    var localBg = ov.CtxMenuForProbe.Resources["MenuBg"] as SolidColorBrush;
+                    if (localBg == null || localBg.Color != pbg) menuFollow = false;
+                    // 真实渲染核对：展开后菜单里每一项文字背后找到的底色必须就是这个主题的 Bg
+                    var seen = CollectText(ov.CtxMenuForProbe);
+                    if (seen.Count == 0) menuFollow = false;
+                    foreach (var t in seen)
+                        if (t.Item2 != pbg) menuFollow = false;
+                }
+                sb.AppendLine(string.Format("   右键菜单随面板主题（7 套）：底/文字最低 {0:0.00}，选中/悬浮最低 {1:0.00} => {2}",
+                    followTextWorst, followSelWorst, menuFollow ? "OK" : "FAIL"));
+                if (!menuFollow) fails++;
+
                 ov.Close();
 
                 // ---- 托盘菜单调色板（WinForms 自绘，颜色来自同一份主题字典）----

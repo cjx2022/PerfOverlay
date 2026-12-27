@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -239,6 +240,34 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
+        /// 诊断用：某项数值此刻的逐字表色（极光 + 随主题的渐变字才有内容；单色返回空数组）。
+        /// 第 i 位颜色 = 渐变色标在 i/(n-1) 处的取值 × 透明度，直接问控件本身要。
+        /// </summary>
+        public string[] ValueCharColorsForAudit(string key)
+        {
+            GroupUi g;
+            if (!_groups.TryGetValue(key, out g) || g.Value == null) return new string[0];
+            return g.Value.CharColorsForAudit();
+        }
+
+        /// <summary>诊断用：某项数值的标签此刻的逐字表色（标签透明度 0xE6）。</summary>
+        public string[] LabelCharColorsForAudit(string key)
+        {
+            GroupUi g;
+            if (!_groups.TryGetValue(key, out g) || g.Label == null) return new string[0];
+            return g.Label.CharColorsForAudit();
+        }
+
+        /// <summary>诊断用：某项数值此刻是否挂着逐字渐变色标（阈值变红时会临时摘掉）。</summary>
+        public bool ValueHasGradientForAudit(string key)
+        {
+            GroupUi g;
+            if (!_groups.TryGetValue(key, out g) || g.Value == null) return false;
+            var st = g.Value.GradientStops;
+            return st != null && st.Count > 0;
+        }
+
+        /// <summary>
         /// 诊断用：右键菜单三项的文案。
         /// ContextMenu 是**独立弹出层**，资源查找链和主窗口不一样 ——
         /// 主面板的文案全对，不代表它也能解析到语言字典，必须单独量。
@@ -276,6 +305,10 @@ namespace PerfOverlay.Views
                 var glassMenu = TryFindResource("FloatingMenuGlass") as Style;
                 if (glassMenu != null) CtxMenu.Style = glassMenu;
             }
+
+            // 右键菜单默认跟随面板主题：每次打开前把当前主题的底 / 包边 / 悬停 / 分隔线
+            // 写进菜单自己的 Resources（只影响这张菜单，不动全局字典）。
+            CtxMenu.Opened += (s, e) => RefreshMenuSkin();
 
             MouseLeftButtonDown += OnCardMouseDown;
             MouseMove += OnCardMouseMove;
@@ -354,6 +387,7 @@ namespace PerfOverlay.Views
 
             _settings = s;
             Opacity = Math.Max(0.3, Math.Min(1.0, s.Opacity));
+            RefreshMenuSkin();
 
             if (rebuildRows)
             {
@@ -372,6 +406,27 @@ namespace PerfOverlay.Views
             // 夹紧后的真实位置要写回偏移，否则旧的越界坐标会一直留在 settings.json 里，
             // 每次启动都得再夹一次。只在窗口已加载时同步：构造期 Left/Top 还是 NaN。
             if (IsLoaded) SyncOffsetFromPosition();
+        }
+
+        /// <summary>把当前面板主题套到浮窗右键菜单上（资源键覆盖，见 PanelTheme.ApplyMenu）。</summary>
+        private void RefreshMenuSkin()
+        {
+            PanelTheme.ApplyMenu(CtxMenu, _settings == null ? null : _settings.PanelTheme);
+        }
+
+        /// <summary>诊断用：浮窗「数值」文字此刻的实际填色（「随主题」时应等于 PanelTheme&lt;X&gt;Text）。</summary>
+        public Color ValueTextColorForAudit
+        {
+            get
+            {
+                GroupUi g;
+                if (_groups.TryGetValue("fps", out g) && g.Value != null)
+                {
+                    var b = g.Value.Fill as SolidColorBrush;
+                    if (b != null) return b.Color;
+                }
+                return Colors.Transparent;
+            }
         }
 
         /// <summary>把窗口此刻的真实位置反算成 OffsetX/OffsetY。不对外通知（避免递归）。</summary>
@@ -440,8 +495,30 @@ namespace PerfOverlay.Views
             // 行高约 1.2 字高，行间给到 0.42 字高才分得开，又不至于散成一堆孤立数字。
             double rowGap = Math.Round(fs * 0.42);
 
-            // 颜色与描边：描边关掉时 strokeW=0，宽度和绘制都不再预留外扩空间
-            Color textColor = ParseColor(_settings.TextColor);
+            // 颜色与描边：描边关掉时 strokeW=0，宽度和绘制都不再预留外扩空间。
+            // 文字色：七档预设 = 锁死某一主题的文字色（选「极光」预设同样逐字渐变）；
+            // 「随主题」= 跟随当前面板主题（面板主题为极光时也逐字渐变）；其它按十六进制。
+            // 默认仍是白色，不跟随。
+            bool gradText = PanelTheme.IsGradientText(_settings.TextColor, _settings.PanelTheme);
+            GradientStopCollection grad = null;
+            Color textColor;
+            if (gradText)
+            {
+                grad = PanelTheme.AuroraTextStops();
+                if (grad == null)
+                {
+                    gradText = false;
+                    textColor = PanelTheme.ResolveTextColor(_settings.TextColor, _settings.PanelTheme);
+                }
+                else
+                {
+                    textColor = PanelTheme.SampleGradient(grad, 0.5);
+                }
+            }
+            else
+            {
+                textColor = PanelTheme.ResolveTextColor(_settings.TextColor, _settings.PanelTheme);
+            }
             Brush valueBrush = new SolidColorBrush(textColor);
             Brush labelBrush = new SolidColorBrush(Color.FromArgb(0xE6, textColor.R, textColor.G, textColor.B));
             Brush outlineBrush = _settings.ShowOutline ? ContrastOutline(textColor) : null;
@@ -478,6 +555,8 @@ namespace PerfOverlay.Views
                     case "gpu":  on = _settings.ShowGpu;      ph = "100%"; break;
                     case "ct":   on = _settings.ShowCpuTemp;  ph = "100°"; break;
                     case "gt":   on = _settings.ShowGpuTemp;  ph = "100°"; break;
+                    case "cf":   on = _settings.ShowCpuFreq;  ph = "8.88"; break;
+                    case "top":  on = _settings.ShowCorePeak; ph = "100%"; break;
                     default:     on = false; ph = ""; break;
                 }
                 if (!on) continue;
@@ -537,13 +616,13 @@ namespace PerfOverlay.Views
                     double labelCol = column ? colLabelW + labelGap : 0;
                     AddClockGroup(fs, cellWs[i], isLast ? 0 : (column ? rowGap : groupGap), gapAfter,
                                   strokeW, valueBrush, outlineBrush, labelBrush,
-                                  column, rowGap, labelCol);
+                                  column, rowGap, labelCol, grad);
                     continue;
                 }
 
                 AddGroup(items[i][0], items[i][1], fs, labelWs[i], cellWs[i],
                          labelGap, gapAfter, strokeW,
-                         labelBrush, valueBrush, outlineBrush, column);
+                         labelBrush, valueBrush, outlineBrush, column, grad);
             }
 
             // 重建会把文字刷回占位符；手上有最近一次读数就直接回填，避免换屏瞬间闪 N/A。
@@ -572,7 +651,8 @@ namespace PerfOverlay.Views
         private void AddClockGroup(double fs, double cellW, double gapBefore, double gapAfter,
                                    double strokeW,
                                    Brush valueBrush, Brush outlineBrush, Brush barBrush,
-                                   bool column, double rowGap, double labelCol)
+                                   bool column, double rowGap, double labelCol,
+                                   GradientStopCollection grad)
         {
             // 竖排：竖条在纵向堆叠里没有分隔意义，换成一条横线；
             // 时间值前面垫一段「标签列等宽」的空位，让它跟上面的数值列对齐成一条线。
@@ -607,6 +687,7 @@ namespace PerfOverlay.Views
                     FontSize = fs,
                     FontWeight = FontWeights.SemiBold,
                     Fill = valueBrush,
+                    GradientStops = grad,
                     Outline = outlineBrush,
                     OutlineWidth = strokeW,
                     TextAlignment = TextAlignment.Left,
@@ -619,7 +700,7 @@ namespace PerfOverlay.Views
                 stack.Children.Add(line);
 
                 RowsHost.Children.Add(stack);
-                _groups["time"] = new GroupUi { Root = stack, Label = null, Value = tv, BaseFill = valueBrush };
+                _groups["time"] = new GroupUi { Root = stack, Label = null, Value = tv, BaseFill = valueBrush, Gradient = grad };
                 return;
             }
 
@@ -652,6 +733,7 @@ namespace PerfOverlay.Views
                 FontSize = fs,
                 FontWeight = FontWeights.SemiBold,
                 Fill = valueBrush,
+                GradientStops = grad,
                 Outline = outlineBrush,
                 OutlineWidth = strokeW,
                 // 与其它组同一套口径：横排格内居中（竖排在上一分支里，仍靠左）
@@ -666,7 +748,7 @@ namespace PerfOverlay.Views
             root.Children.Add(val);
             RowsHost.Children.Add(root);
 
-            _groups["time"] = new GroupUi { Root = root, Label = null, Value = val, BaseFill = valueBrush };
+            _groups["time"] = new GroupUi { Root = root, Label = null, Value = val, BaseFill = valueBrush, Gradient = grad };
         }
 
         private static double StrokeWidth(double fs)
@@ -724,7 +806,7 @@ namespace PerfOverlay.Views
         private void AddGroup(string key, string label, double fs,
                               double labelW, double valueW, double labelGap, double groupGap,
                               double strokeW, Brush labelBrush, Brush valueBrush, Brush outlineBrush,
-                              bool column)
+                              bool column, GradientStopCollection grad)
         {
             var root = new StackPanel
             {
@@ -741,6 +823,9 @@ namespace PerfOverlay.Views
                 Text = label,
                 FontSize = fs,
                 Fill = labelBrush,
+                GradientStops = grad,
+                // 标签与单色时同一透明度口径（0xE6）
+                CharAlpha = 0xE6 / 255.0,
                 Outline = outlineBrush,
                 OutlineWidth = strokeW,
                 TextAlignment = TextAlignment.Left,
@@ -756,6 +841,7 @@ namespace PerfOverlay.Views
                 FontSize = fs,
                 FontWeight = FontWeights.SemiBold,
                 Fill = valueBrush,
+                GradientStops = grad,
                 Outline = outlineBrush,
                 OutlineWidth = strokeW,
                 // 数值左对齐时，短值（"60"）后面会空出半个到一个字的格子宽度，
@@ -773,7 +859,7 @@ namespace PerfOverlay.Views
             root.Children.Add(val);
             RowsHost.Children.Add(root);
 
-            _groups[key] = new GroupUi { Root = root, Label = lbl, Value = val, BaseFill = valueBrush };
+            _groups[key] = new GroupUi { Root = root, Label = lbl, Value = val, BaseFill = valueBrush, Gradient = grad };
         }
 
         // ==================================================================
@@ -852,6 +938,28 @@ namespace PerfOverlay.Views
                 Set("gt", s.TempGpuOk ? FormatTemp(s.TempGpuC) : null,
                     s.TempGpuOk ? s.TempGpuDetail
                                 : (string.IsNullOrEmpty(s.TempGpuDetail) ? L10n.T("L.TipGpuTempNA") : s.TempGpuDetail),
+                    "--");
+            }
+
+            if (_settings.ShowCpuFreq)
+            {
+                // 值缩短为 GHz 两位小数（如 3.90），不显示单位（格子按 "8.88" 定宽），
+                // GHz / 标称频率 / 降频提示都写进悬停说明。
+                Set("cf", s.CpuFreqOk
+                        ? (s.CpuFreqMhz / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
+                        : null,
+                    s.CpuFreqOk
+                        ? s.CpuFreqDetail
+                        : (string.IsNullOrEmpty(s.CpuFreqDetail) ? L10n.T("L.TipCpuFreqNA") : s.CpuFreqDetail),
+                    "--");
+            }
+
+            if (_settings.ShowCorePeak)
+            {
+                Set("top", s.CorePeakOk ? FormatPercent(s.CorePeakPercent) : null,
+                    s.CorePeakOk
+                        ? s.CorePeakDetail
+                        : (string.IsNullOrEmpty(s.CorePeakDetail) ? L10n.T("L.TipCorePeakNA") : s.CorePeakDetail),
                     "--");
             }
         }
@@ -941,8 +1049,13 @@ namespace PerfOverlay.Views
 
             // 阈值变色：只有真读到值才判。占位符（N/A / --）里没有数字，
             // 解析失败一律不变红 —— 否则「读不到温度」会被当成「温度超标」。
-            Brush want = (!string.IsNullOrEmpty(text) && IsHot(key, text)) ? HotBrush : g.BaseFill;
+            // 阈值变红是单色覆盖：渐变字（极光）这时要让位，先摘掉渐变再上红；
+            // 数值回落正常后把渐变接回来。
+            bool hot = !string.IsNullOrEmpty(text) && IsHot(key, text);
+            Brush want = hot ? HotBrush : g.BaseFill;
             if (!ReferenceEquals(g.Value.Fill, want)) g.Value.Fill = want;
+            GradientStopCollection wantGrad = hot ? null : g.Gradient;
+            if (!ReferenceEquals(g.Value.GradientStops, wantGrad)) g.Value.GradientStops = wantGrad;
 
             // 显示值没变就不用管 tooltip（它同源，晚一拍更新无感）
             if (!changed) return;
@@ -1622,6 +1735,8 @@ namespace PerfOverlay.Views
             public OutlineText Value;
             /// <summary>该项的常规字色。阈值变色是「临时覆盖」，回落时要还原成这支笔刷。</summary>
             public Brush BaseFill;
+            /// <summary>逐字渐变色标（极光 + 随主题时非空）。阈值变红时临时摘掉，回落时接回来。</summary>
+            public GradientStopCollection Gradient;
         }
     }
 

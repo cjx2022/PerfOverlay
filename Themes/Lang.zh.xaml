@@ -42,6 +42,10 @@
     <sys:String x:Key="L.CpuTempWarnTip">CPU 温度取不到，点这里看原因</sys:String>
     <sys:String x:Key="L.GpuTemp">GPU 温度</sys:String>
     <sys:String x:Key="L.GpuTempTip">走 WDDM 适配器性能数据，免驱动、免管理员，NVIDIA / AMD 通用</sys:String>
+    <sys:String x:Key="L.CpuFreq">CPU 频率</sys:String>
+    <sys:String x:Key="L.CpuFreqTip">有效频率 = 标称频率 × 性能比例；浮窗显示 GHz 两位小数（如 3.90），游戏里观察是否被降频（功耗墙 / 温度墙）。悬停浮窗数值可看标称频率与百分比</sys:String>
+    <sys:String x:Key="L.CorePeak">单核峰值</sys:String>
+    <sys:String x:Key="L.CorePeakTip">最忙的那个逻辑核心的占用率（CTOP）。整机 CPU 不高但某一核接近 100% 时，游戏主线程就是瓶颈；悬停可看核序号与平均值</sys:String>
     <sys:String x:Key="L.SecAppearance">外观</sys:String>
     <sys:String x:Key="L.Theme">主题</sys:String>
     <sys:String x:Key="L.ThemeLight">浅色</sys:String>
@@ -57,11 +61,8 @@
     <sys:String x:Key="L.ThresholdTip">CPU / GPU 温度 ≥ 80 °C、显存 / 内存占用 ≥ 90% 时数值转红；回落自动恢复，无效读数不判定。</sys:String>
     <sys:String x:Key="L.ThresholdWhat">阈值提醒</sys:String>
     <sys:String x:Key="L.ColorWhite">白</sys:String>
-    <sys:String x:Key="L.ColorYellow">黄</sys:String>
-    <sys:String x:Key="L.ColorCyan">青</sys:String>
-    <sys:String x:Key="L.ColorGreen">绿</sys:String>
-    <sys:String x:Key="L.ColorOrange">橙</sys:String>
-    <sys:String x:Key="L.ColorNearBlack">近黑</sys:String>
+    <sys:String x:Key="L.ColorTheme">随主题</sys:String>
+    <sys:String x:Key="L.ColorThemeTip">随面板主题：文字颜色自动跟随当前面板主题（炫彩为逐字渐变字），切主题自动跟着变；左边七档是晴空到炫彩 7 种主题的文字色（选了就锁定该主题色），白为默认不跟随</sys:String>
     <sys:String x:Key="L.Outline">文字描边</sys:String>
     <sys:String x:Key="L.LayoutRow">横排</sys:String>
     <sys:String x:Key="L.LayoutCol">竖排</sys:String>
@@ -189,6 +190,8 @@
     <sys:String x:Key="L.TipGpuNA">GPU 利用率不可用</sys:String>
     <sys:String x:Key="L.TipCpuTempNA">CPU 温度不可用</sys:String>
     <sys:String x:Key="L.TipGpuTempNA">GPU 温度不可用</sys:String>
+    <sys:String x:Key="L.TipCpuFreqNA">CPU 频率不可用</sys:String>
+    <sys:String x:Key="L.TipCorePeakNA">单核占用不可用</sys:String>
     <sys:String x:Key="L.StartupFailed">性能浮窗启动失败：&#x0a;&#x0a;{0}&#x0a;&#x0a;详细日志：{1}</sys:String>
     <sys:String x:Key="L.ErrNoVersion">GitHub 返回的内容里没有版本号</sys:String>
     <sys:String x:Key="L.ErrCheckPrefix">检查失败：{0}</sys:String>
@@ -211,6 +214,17 @@
     <sys:String x:Key="L.PrivFail">启动失败：{0}</sys:String>
     <sys:String x:Key="L.PrivCodeSuffix">{0}（错误码 {1}）</sys:String>
     <sys:String x:Key="L.LangSwitchTip">切换界面语言（当前：中文）</sys:String>
+    <sys:String x:Key="L.ThemeBtn">主题</sys:String>
+    <sys:String x:Key="L.ThemeTip">设置面板主题：纯色 / 渐变配色，随浅色深色自动切换</sys:String>
+    <sys:String x:Key="L.ThemeTitle">面板主题</sys:String>
+    <sys:String x:Key="L.ThemeSky">晴空</sys:String>
+    <sys:String x:Key="L.ThemeMint">薄荷</sys:String>
+    <sys:String x:Key="L.ThemeSakura">樱粉</sys:String>
+    <sys:String x:Key="L.ThemeSea">海盐</sys:String>
+    <sys:String x:Key="L.ThemeDusk">暮紫</sys:String>
+    <sys:String x:Key="L.ThemeLatte">奶杏</sys:String>
+    <sys:String x:Key="L.ThemeAurora">炫彩</sys:String>
+    <sys:String x:Key="L.ThemeHint">点击圆点切换面板主题，立即生效；点空白处或按 Esc 关闭</sys:String>
     <sys:String x:Key="L.HealthMissing">缺少 PresentMon.exe（程序目录 tools 下）</sys:String>
     <sys:String x:Key="L.HealthNeedAdmin">帧数采集需要管理员权限</sys:String>
     <sys:String x:Key="L.HealthPmExited">PresentMon 已退出，等待重试</sys:String>

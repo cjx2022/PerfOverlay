@@ -106,6 +106,9 @@ namespace PerfOverlay.Views
             ApplyLogo();
             Loaded += (s, a) => ApplyLogo();
 
+            // 面板主题（v1.2.5）：把主题字典里的 PanelTheme<X>Bg/Border + PanelGloss 挂到整窗两层上。
+            ApplyPanelTheme();
+
             RefreshLangUi();
 
             // 定宽必须紧跟在 RefreshLangUi 之后、第一次布局之前：
@@ -140,6 +143,16 @@ namespace PerfOverlay.Views
                     if (IsInside(src, NamePopupShell)) return;
                 }
                 CloseNamePopup(_activeNameKey);
+            };
+
+            // 主题小窗按 Esc 关闭（点空白处由 OnThemePopupLayerDown 处理）
+            PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape && ThemePopupLayer.Visibility == Visibility.Visible)
+                {
+                    CloseThemePopup();
+                    e.Handled = true;
+                }
             };
 
             // 拖动用窗口级鼠标事件统一收口：抓到模块后鼠标可能移出模块甚至移出面板，
@@ -256,6 +269,394 @@ namespace PerfOverlay.Views
         }
 
         // ==================================================================
+        // 面板主题（v1.2.5）：纯色主题 + 渐变主题，小窗里一排小圆点
+        //
+        // 只换整窗两层（PanelSurface / PanelGloss）的资源键引用，画刷全在
+        // 主题字典里，切换时零分配；圆点是懒建的：点了「主题」才建那一排圆点，
+        // 关窗即把内容摘掉（Child = null）交给 GC，不在常驻路径上留任何控件。
+        // 圆点底色引用 PanelTheme<X>Dot，浅/深色字典各一套，明暗切换自动跟随。
+        // ==================================================================
+
+        private readonly System.Collections.Generic.Dictionary<string, System.Windows.Controls.Border> _themeDots =
+            new System.Collections.Generic.Dictionary<string, System.Windows.Controls.Border>();
+        private System.Windows.Controls.TextBlock _themeCurrentLabel;
+
+        private void ApplyPanelTheme()
+        {
+            string mode = _s == null ? PanelTheme.Sky : _s.PanelTheme;
+            PanelTheme.Apply(PanelSurface, PanelGloss, mode);
+            RefreshPresetSwatches();
+            RefreshFollowChip();
+            RefreshThemeSelection();
+        }
+
+        /// <summary>
+        /// 七档显式预设色块（Sw1..Sw7）的预览色 = 对应面板主题的文字色
+        /// （晴空 / 薄荷 / 樱粉 / 海盐 / 暮紫 / 奶杏 / 极光），与浮窗实际文字色同源。
+        /// 纯色主题直接挂主题字典的 Text 资源引用（切明暗自动跟随）；极光是逐字渐变，
+        /// 色块画成渐变色点。白色 Sw0 恒为 #FFFFFF。
+        /// </summary>
+        private void RefreshPresetSwatches()
+        {
+            var sw = new[] { Sw1, Sw2, Sw3, Sw4, Sw5, Sw6, Sw7 };
+            foreach (var rb in sw)
+            {
+                if (rb == null) continue;
+                string mode = PanelTheme.PresetMode(rb.Tag as string);
+                if (mode == null) continue;
+                if (PanelTheme.IsAurora(mode))
+                {
+                    rb.Background = BuildAuroraDotBrush();
+                }
+                else
+                {
+                    rb.SetResourceReference(System.Windows.Controls.RadioButton.BackgroundProperty,
+                                            PanelTheme.Prefix(mode) + "Text");
+                }
+            }
+        }
+
+        /// <summary>极光预设色块的预览：按极光文字渐变色标铺一条左→右的渐变（与逐字取色顺序一致）。</summary>
+        private static Brush BuildAuroraDotBrush()
+        {
+            GradientStopCollection stops = PanelTheme.AuroraTextStops();
+            if (stops == null || stops.Count == 0) return Brushes.Transparent;
+            var b = new LinearGradientBrush(stops, new Point(0, 0.5), new Point(1, 0.5));
+            b.Freeze();
+            return b;
+        }
+
+        /// <summary>
+        /// 「随主题」小按钮：Tag = on/off 表示是否选中。
+        /// 预览放在文字左侧的一枚 9px 小色点里（纯色主题 = 主题文字色，极光 = 渐变色点）——
+        /// 按钮文字本身仍用常规可读字色：主题文字色是给桌面壁纸上的描边字设计的，
+        /// 直接当面板上的小字会对比度不足（实测浅色晴空在白色卡片上只有 1.83）。
+        /// </summary>
+        private void RefreshFollowChip()
+        {
+            if (BtnColorFollow == null) return;
+            string mode = PanelTheme.Normalize(_s == null ? null : _s.PanelTheme);
+            bool active = _s != null && PanelTheme.IsTextFollow(_s.TextColor);
+            BtnColorFollow.Tag = active ? "on" : "off";
+            BtnColorFollow.ToolTip = L10n.T("L.ColorThemeTip");
+            BtnColorFollow.Content = BuildFollowChipContent(mode, L10n.T("L.ColorTheme"));
+        }
+
+        private static FrameworkElement BuildFollowChipContent(string mode, string text)
+        {
+            var row = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var dot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 9,
+                Height = 9,
+                Margin = new Thickness(0, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                StrokeThickness = 1
+            };
+            dot.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "SwatchRing");
+            GradientStopCollection stops = PanelTheme.IsAurora(mode) ? PanelTheme.AuroraTextStops() : null;
+            if (stops != null && stops.Count > 0)
+            {
+                var gb = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                foreach (var st in stops) gb.GradientStops.Add(new GradientStop(st.Color, st.Offset));
+                gb.Freeze();
+                dot.Fill = gb;
+            }
+            else
+            {
+                var sb = new SolidColorBrush(PanelTheme.TextColor(mode));
+                sb.Freeze();
+                dot.Fill = sb;
+            }
+            row.Children.Add(dot);
+
+            var label = new System.Windows.Controls.TextBlock
+            {
+                Text = text,
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            label.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextPrimary");
+            row.Children.Add(label);
+            return row;
+        }
+
+        private bool ThemePopupOpen
+        {
+            get { return ThemePopupLayer != null && ThemePopupLayer.Visibility == Visibility.Visible; }
+        }
+
+        private void OnThemeClick(object sender, RoutedEventArgs e)
+        {
+            if (ThemePopupOpen) { CloseThemePopup(); return; }
+            OpenThemePopup();
+        }
+
+        private void OpenThemePopup()
+        {
+            if (NamePopupLayer.Visibility == Visibility.Visible) CloseNamePopup(_activeNameKey);
+            ThemePopupShell.Child = BuildThemePopup();
+            ThemePopupLayer.Visibility = Visibility.Visible;
+            UpdateLayout();
+            PositionThemePopup();
+        }
+
+        private void CloseThemePopup()
+        {
+            if (ThemePopupLayer == null) return;
+            ThemePopupLayer.Visibility = Visibility.Collapsed;
+            ThemePopupShell.Child = null;
+            ThemePopupShell.Margin = new Thickness(0);
+            _themeDots.Clear();
+            _themeCurrentLabel = null;
+        }
+
+        private void RefreshThemePopupIfOpen()
+        {
+            if (!ThemePopupOpen) return;
+            ThemePopupShell.Child = BuildThemePopup();
+            UpdateLayout();
+            PositionThemePopup();
+        }
+
+        private FrameworkElement BuildThemePopup()
+        {
+            string cur = PanelTheme.Normalize(_s == null ? null : _s.PanelTheme);
+
+            var root = new System.Windows.Controls.StackPanel { Margin = new Thickness(14, 12, 14, 11) };
+
+            var head = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal
+            };
+            var title = new System.Windows.Controls.TextBlock
+            {
+                Text = L10n.T("L.ThemeTitle"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            title.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextPrimary");
+            head.Children.Add(title);
+
+            _themeCurrentLabel = new System.Windows.Controls.TextBlock
+            {
+                Text = PanelTheme.Label(cur),
+                FontSize = 11.5,
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _themeCurrentLabel.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "AccentText");
+            head.Children.Add(_themeCurrentLabel);
+            root.Children.Add(head);
+
+            var row = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                Margin = new Thickness(0, 9, 0, 0)
+            };
+            _themeDots.Clear();
+            foreach (string mode in PanelTheme.Modes)
+            {
+                string m = mode;
+                // 小圆点：外圈是选中环（28），内里 20 的圆直接取主题的底 + 包边键，
+                // 看到的颜色 = 切过去后的整窗颜色（纯色是实色，极光是原炫彩毛玻璃渐变）。
+                // ring 必须自带 Transparent 底：Border 的 Background 为 null 时透明处不参与
+                // 命中测试，热区就只剩中间那一小点；给透明底后整个 28×28 图标都能点。
+                var ring = new System.Windows.Controls.Border
+                {
+                    Width = 28,
+                    Height = 28,
+                    CornerRadius = new CornerRadius(14),
+                    BorderThickness = new Thickness(2),
+                    Padding = new Thickness(2),
+                    Background = System.Windows.Media.Brushes.Transparent,
+                    Margin = new Thickness(0, 0, 10, 0),
+                    Cursor = Cursors.Hand,
+                    Tag = m,
+                    ToolTip = PanelTheme.Label(m),
+                    Child = PanelTheme.BuildDot(m, 20)
+                };
+                ring.MouseLeftButtonUp += (s, ev) => { SelectThemeFromPopup(m); ev.Handled = true; };
+                ring.MouseEnter += (s, ev) =>
+                {
+                    if (!string.Equals(PanelTheme.Normalize(_s.PanelTheme), m, StringComparison.OrdinalIgnoreCase))
+                        ring.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "SwatchRingHover");
+                };
+                ring.MouseLeave += (s, ev) => RefreshThemeSelection();
+                _themeDots[m] = ring;
+                row.Children.Add(ring);
+            }
+            root.Children.Add(row);
+
+            var hint = new System.Windows.Controls.TextBlock
+            {
+                Text = L10n.T("L.ThemeHint"),
+                FontSize = 11,
+                Margin = new Thickness(0, 10, 0, 0),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 330
+            };
+            hint.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextSecondary");
+            root.Children.Add(hint);
+
+            var shell = new System.Windows.Controls.Border
+            {
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Child = root
+            };
+            shell.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "InputBg");
+            shell.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "WindowBorder");
+
+            // 首次布局前先用当前主题点亮选中项
+            ApplyDotSelection(cur);
+            return shell;
+        }
+
+        private void ApplyDotSelection(string cur)
+        {
+            foreach (var kv in _themeDots)
+            {
+                bool sel = string.Equals(kv.Key, cur, StringComparison.OrdinalIgnoreCase);
+                kv.Value.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, sel ? "Accent" : "SwatchRing");
+            }
+            if (_themeCurrentLabel != null) _themeCurrentLabel.Text = PanelTheme.Label(cur);
+        }
+
+        private void RefreshThemeSelection()
+        {
+            ApplyDotSelection(PanelTheme.Normalize(_s == null ? null : _s.PanelTheme));
+        }
+
+        /// <summary>点圆点：换主题并立即生效（面板自己先换，不等 SettingsChanged 绕回 App）。</summary>
+        private void SelectThemeFromPopup(string mode)
+        {
+            string m = PanelTheme.Normalize(mode);
+            if (!string.Equals(_s.PanelTheme, m, StringComparison.OrdinalIgnoreCase))
+            {
+                _s.PanelTheme = m;
+                // 整窗主题 / 圆点选中态 / 「随主题」色块一起刷新（都是资源键引用，零分配）
+                ApplyPanelTheme();
+                Emit();
+                return;
+            }
+            ApplyDotSelection(m);
+        }
+
+        private void PositionThemePopup()
+        {
+            if (ThemePopupShell.Child == null) return;
+            double w = ThemePopupShell.ActualWidth, h = ThemePopupShell.ActualHeight;
+            if (w <= 0 || h <= 0)
+            {
+                ThemePopupShell.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                w = ThemePopupShell.DesiredSize.Width;
+                h = ThemePopupShell.DesiredSize.Height;
+            }
+            double ax, ay, aw;
+            try
+            {
+                var p = BtnTheme.TransformToAncestor(this).Transform(new Point(0, 0));
+                ax = p.X; ay = p.Y; aw = BtnTheme.ActualWidth;
+            }
+            catch (Exception) { return; }
+
+            double left = ax + aw / 2.0 - w / 2.0;
+            if (left < 8) left = 8;
+            if (left + w > ActualWidth - 8) left = Math.Max(8, ActualWidth - 8 - w);
+            // 底栏贴底：优先摆在按钮上方，上面放不下再落到下方
+            double top = ay - 8 - h;
+            if (top < 8) top = Math.Min(ay + BtnTheme.ActualHeight + 8, Math.Max(8, ActualHeight - 8 - h));
+            ThemePopupShell.Margin = new Thickness(left, top, 0, 0);
+        }
+
+        private void OnThemePopupLayerDown(object sender, MouseButtonEventArgs e)
+        {
+            if (!ThemePopupOpen) return;
+            var src = e.OriginalSource as System.Windows.DependencyObject;
+            if (src != null && IsInside(src, ThemePopupShell)) return;
+            e.Handled = true;
+            CloseThemePopup();
+        }
+
+        // ---- 主题诊断/自检入口 ----
+        public FrameworkElement ThemeButtonElement { get { return BtnTheme; } }
+        public FrameworkElement PanelSurfaceElement { get { return PanelSurface; } }
+        public FrameworkElement PanelGlossElement { get { return PanelGloss; } }
+        public bool ThemePopupOpenForAudit { get { return ThemePopupOpen; } }
+        public int ThemeDotCountForAudit { get { return _themeDots.Count; } }
+        public bool OpenThemePopupForAudit() { OpenThemePopup(); return ThemePopupOpen; }
+        public void CloseThemePopupForAudit() { CloseThemePopup(); }
+        public string ThemeForAudit { get { return PanelTheme.Normalize(_s.PanelTheme); } }
+        public string ThemeDotModesForAudit()
+        {
+            var keys = new System.Collections.Generic.List<string>(_themeDots.Keys);
+            keys.Sort(StringComparer.Ordinal);
+            return string.Join(",", keys.ToArray());
+        }
+        /// <summary>标题栏是否已无独立色块（整窗主题化的判据）。</summary>
+        public bool TitleBarTransparentForAudit
+        {
+            get
+            {
+                if (TitleBarRoot.Background == null) return true;
+                var sb = TitleBarRoot.Background as SolidColorBrush;
+                return sb != null && sb.Color.A == 0;
+            }
+        }
+        /// <summary>整窗包边：四边都要有可见的描边（>0），主题填色是否都解析到画刷。</summary>
+        public double PanelBorderThicknessForAudit
+        {
+            get
+            {
+                var t = PanelSurface.BorderThickness;
+                double min = Math.Min(Math.Min(t.Left, t.Top), Math.Min(t.Right, t.Bottom));
+                return PanelSurface.BorderBrush == null ? 0 : min;
+            }
+        }
+        /// <summary>整窗三层当前解析到的画刷类型（表面底 / 表面描边 / 高光）。</summary>
+        public string PanelBrushKindsForAudit
+        {
+            get
+            {
+                return (PanelSurface.Background == null ? "null" : PanelSurface.Background.GetType().Name)
+                       + "|" + (PanelSurface.BorderBrush == null ? "null" : PanelSurface.BorderBrush.GetType().Name)
+                       + "|" + (PanelGloss.Background == null ? "null" : PanelGloss.Background.GetType().Name);
+            }
+        }
+        /// <summary>
+        /// 圆点整个图标都是热区：在选区环内侧、圆点外侧的 padding 带上做一次真实命中测试，
+        /// 命中必须落在 ring 上（Background=Transparent 生效）；null 底时这里会落空。
+        /// </summary>
+        public bool ThemeDotHitAreaForAudit()
+        {
+            if (!ThemePopupOpen || _themeDots.Count == 0) return false;
+            foreach (var kv in _themeDots)
+            {
+                var ring = kv.Value;
+                if (ring.Background == null) return false;
+                Point p;
+                try { p = ring.TranslatePoint(new Point(4, 14), this); }
+                catch (Exception) { return false; }
+                var hit = InputHitTest(p) as System.Windows.DependencyObject;
+                if (hit == null || !IsInside(hit, ring)) return false;
+            }
+            return true;
+        }
+        public string SelectThemeForAudit(string mode)
+        {
+            SelectThemeFromPopup(mode);
+            UpdateLayout();
+            return PanelTheme.Normalize(_s.PanelTheme);
+        }
+
+        // ==================================================================
         // 显示项模块：整块可拖 / 名称气泡点开小窗改
         //
         // 为什么不重建 CheckBox：它们带着 OnAnyOptionChanged、ToolTip、语言资源，
@@ -304,6 +705,8 @@ namespace PerfOverlay.Views
             units["ct"] = ChkCpuTemp;
             units["gt"] = ChkGpuTemp;
             units["clock"] = ChkClock;
+            units["cf"] = ChkCpuFreq;
+            units["top"] = ChkCorePeak;
 
             // 感叹号要被单独安置，先把它从池子里那个 StackPanel 上摘下来 ——
             // 一个元素只能有一个父级，留在原处就没法加进模块的 Grid。
@@ -490,11 +893,12 @@ namespace PerfOverlay.Views
             if (DragTracePath == null) return;
             var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
             var hs = MetricHost.PointToScreen(new System.Windows.Point(0, 0));
+            int rows = MetricRows();
             DragLog(string.Format(
                 "[{0}] host dip={1:0.0}x{2:0.0} screenTL=({3:0},{4:0}) dpi={5:0.00}x{6:0.00} n={7} cell={8:0.0}x{9:0.0}",
                 stage, MetricHost.ActualWidth, MetricHost.ActualHeight, hs.X, hs.Y,
                 dpi.DpiScaleX, dpi.DpiScaleY, MetricHost.Children.Count,
-                MetricHost.ActualWidth / 2.0, MetricHost.ActualHeight / 5.0));
+                MetricHost.ActualWidth / 2.0, MetricHost.ActualHeight / rows));
             foreach (var kv in _modules)
             {
                 var fe = kv.Value;
@@ -1002,6 +1406,16 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
+        /// 显示项网格的行数（UniformGrid Columns=2 时的实际行数）。
+        /// v1.2.5 从 10 项变 12 项后行数不再是常数 5，拖拽落点/格子尺寸全部改读它。
+        /// </summary>
+        private int MetricRows()
+        {
+            int n = MetricHost.Children.Count;
+            return n <= 0 ? 1 : (n + 1) / 2;
+        }
+
+        /// <summary>
         /// 落点 → 逻辑插入下标（列优先）。按 UniformGrid 的**格子**算，而不是按模块的
         /// 当前位置算 —— 拖动时被拖项跟着鼠标跑、其他项正在滑动，量它们的 rect 会自己追自己。
         /// </summary>
@@ -1010,12 +1424,13 @@ namespace PerfOverlay.Views
             int n = MetricHost.Children.Count;
             if (n == 0) return 0;
             double cellW = MetricHost.ActualWidth / 2.0;
-            double cellH = MetricHost.ActualHeight / 5.0;
+            int rows = MetricRows();
+            double cellH = MetricHost.ActualHeight / rows;
             if (cellW <= 0 || cellH <= 0) return n;
             int col = p.X < cellW ? 0 : 1;
             int row = (int)System.Math.Floor(p.Y / cellH);
             if (row < 0) row = 0;
-            if (row > 4) row = 4;
+            if (row > rows - 1) row = rows - 1;
             int physical = row * 2 + col;
             if (physical >= n) physical = n - 1;
             return PhysicalToLogical(physical);
@@ -1038,12 +1453,13 @@ namespace PerfOverlay.Views
             int n = MetricHost.Children.Count;
             if (n == 0) return 0;
             double cellW = MetricHost.ActualWidth / 2.0;
-            double cellH = MetricHost.ActualHeight / 5.0;
+            int rows = MetricRows();
+            double cellH = MetricHost.ActualHeight / rows;
             if (cellW <= 0 || cellH <= 0) return _dragTarget < 0 ? 0 : _dragTarget;
 
             int row = (int)System.Math.Floor(p.Y / cellH);
             if (row < 0) row = 0;
-            if (row > 4) row = 4;
+            if (row > rows - 1) row = rows - 1;
             int col = p.X < cellW ? 0 : 1;
 
             if (_dragTarget < 0) return PhysicalToLogical(Math_Clamp(row * 2 + col, n));
@@ -1257,7 +1673,7 @@ namespace PerfOverlay.Views
             _dragArmed = false;
             _grabOffset = grabOffset;
 
-            double cellW = MetricHost.ActualWidth / 2.0, cellH = MetricHost.ActualHeight / 5.0;
+            double cellW = MetricHost.ActualWidth / 2.0, cellH = MetricHost.ActualHeight / MetricRows();
             var sb = new System.Text.StringBuilder();
             sb.AppendFormat("cell={0:0.0}x{1:0.0} host={2:0.0}x{3:0.0} ",
                 cellW, cellH, MetricHost.ActualWidth, MetricHost.ActualHeight);
@@ -1684,6 +2100,7 @@ namespace PerfOverlay.Views
 
             add("TxtTextColor", TxtTextColor);
             add("HotkeyBox", HotkeyBox);
+            add("BtnTheme", BtnTheme);
             return sb.ToString();
         }
 
@@ -1831,6 +2248,8 @@ namespace PerfOverlay.Views
             ChkGpu.IsChecked = _s.ShowGpu;
             ChkCpuTemp.IsChecked = _s.ShowCpuTemp;
             ChkGpuTemp.IsChecked = _s.ShowGpuTemp;
+            ChkCpuFreq.IsChecked = _s.ShowCpuFreq;
+            ChkCorePeak.IsChecked = _s.ShowCorePeak;
 
             if (_s.SizeMode == "S") SegS.IsChecked = true;
             else if (_s.SizeMode == "L") SegL.IsChecked = true;
@@ -1854,7 +2273,8 @@ namespace PerfOverlay.Views
             ChkOutline.IsChecked = _s.ShowOutline;
 
             _layoutColumn = _s.ColumnLayout;
-
+            ApplyPanelTheme();
+            CloseThemePopup();
 
             ChkLock.IsChecked = _s.LockPosition;
             ChkThrough.IsChecked = _s.ClickThrough;
@@ -2105,6 +2525,8 @@ namespace PerfOverlay.Views
             _s.ShowGpu = ChkGpu.IsChecked == true;
             _s.ShowCpuTemp = ChkCpuTemp.IsChecked == true;
             _s.ShowGpuTemp = ChkGpuTemp.IsChecked == true;
+            _s.ShowCpuFreq = ChkCpuFreq.IsChecked == true;
+            _s.ShowCorePeak = ChkCorePeak.IsChecked == true;
 
             if (SegS.IsChecked == true) _s.SizeMode = "S";
             else if (SegL.IsChecked == true) _s.SizeMode = "L";
@@ -2144,11 +2566,32 @@ namespace PerfOverlay.Views
 
         private void OnAnyOptionChanged(object sender, RoutedEventArgs e) { Emit(); RefreshTempUi(); }
 
-        private void OnColorChanged(object sender, RoutedEventArgs e) { Emit(); }
+        private void OnColorChanged(object sender, RoutedEventArgs e) { Emit(); RefreshFollowChip(); }
 
-        /// <summary>把配置里的颜色映射到对应色块；不在预设里就回落到白色。</summary>
+        /// <summary>点「随主题」小按钮：文字色记为 "theme"，八枚色块全部取消选中。</summary>
+        private void OnColorFollowClick(object sender, RoutedEventArgs e)
+        {
+            if (_s == null) return;
+            foreach (var rb in AllSwatches())
+                if (rb != null) rb.IsChecked = false;
+            _s.TextColor = PanelTheme.TextFollow;
+            RefreshFollowChip();
+            Emit();
+        }
+
+        /// <summary>
+        /// 把配置里的文字色映射到对应色块；「随主题」时色块全不选、按钮点亮；
+        /// 不在预设里就回落到白色。
+        /// </summary>
         private void SelectColor(string hex)
         {
+            if (PanelTheme.IsTextFollow(hex))
+            {
+                foreach (var rb in AllSwatches())
+                    if (rb != null) rb.IsChecked = false;
+                RefreshFollowChip();
+                return;
+            }
             string want = (hex ?? "").Trim().ToUpperInvariant();
             bool hit = false;
             foreach (var rb in AllSwatches())
@@ -2157,6 +2600,7 @@ namespace PerfOverlay.Views
                 if (!hit && tag == want) { rb.IsChecked = true; hit = true; }
             }
             if (!hit) Sw0.IsChecked = true;
+            RefreshFollowChip();
         }
 
         private string CheckedColor()
@@ -2170,7 +2614,143 @@ namespace PerfOverlay.Views
 
         private System.Windows.Controls.RadioButton[] AllSwatches()
         {
-            return new[] { Sw0, Sw1, Sw2, Sw3, Sw4, Sw5 };
+            return new[] { Sw0, Sw1, Sw2, Sw3, Sw4, Sw5, Sw6, Sw7 };
+        }
+
+        // ---- 文字色 / 色板诊断入口 ----
+        /// <summary>选一档文字色（十六进制或 "theme"），触发 Collect/Emit 后读回存储值。</summary>
+        public string SelectTextColorForAudit(string value)
+        {
+            // 「随主题」现在是按钮不是色块：Collect 只从选中的色块取值，
+            // 这里要按点按钮的语义先把值写进去（真实点击走 OnColorFollowClick 同一句）。
+            if (_s != null && PanelTheme.IsTextFollow(value)) _s.TextColor = PanelTheme.TextFollow;
+            SelectColor(value);
+            Emit();
+            return _s == null ? "" : (_s.TextColor ?? "");
+        }
+        /// <summary>当前文字色：是 "theme" 还是十六进制。</summary>
+        public string TextColorForAudit { get { return _s == null ? "" : (_s.TextColor ?? ""); } }
+
+        private static string HexOf(Color c)
+        {
+            return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+        }
+
+        /// <summary>
+        /// 七档显式预设色块此刻的预览色（按 Sw1..Sw7 顺序，逗号分隔）：
+        /// 纯色主题为 #RRGGBB；极光是渐变色点，记作 "gradient"。
+        /// </summary>
+        public string PresetSwatchesForAudit
+        {
+            get
+            {
+                var sb = new System.Text.StringBuilder();
+                var sw = new[] { Sw1, Sw2, Sw3, Sw4, Sw5, Sw6, Sw7 };
+                foreach (var rb in sw)
+                {
+                    if (sb.Length > 0) sb.Append(",");
+                    if (rb == null) { sb.Append("none"); continue; }
+                    var s = rb.Background as SolidColorBrush;
+                    if (s != null) { sb.Append(HexOf(s.Color)); continue; }
+                    var g = rb.Background as GradientBrush;
+                    sb.Append(g != null && g.GradientStops.Count >= 2 ? "gradient" : "none");
+                }
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>白色色块（Sw0）此刻的预览色 —— 恒为 #FFFFFF，不随主题。</summary>
+        public string WhiteSwatchForAudit
+        {
+            get
+            {
+                var b = Sw0 == null ? null : Sw0.Background as SolidColorBrush;
+                return b == null ? "none" : HexOf(b.Color);
+            }
+        }
+
+        /// <summary>「随主题」小按钮是不是 Button（不再是色块 RadioButton）。</summary>
+        public bool FollowChipIsButtonForAudit
+        {
+            get { return BtnColorFollow != null && BtnColorFollow is System.Windows.Controls.Button; }
+        }
+
+        /// <summary>「随主题」小按钮是否处于选中态（Tag="on"）。</summary>
+        public bool FollowChipActiveForAudit
+        {
+            get { return BtnColorFollow != null && string.Equals(BtnColorFollow.Tag as string, "on", StringComparison.Ordinal); }
+        }
+
+        /// <summary>
+        /// 「随主题」按钮里那枚预览色点的颜色：纯色主题 = 主题文字色的 #RRGGBB；
+        /// 极光 = 渐变色标各停靠点的 #RRGGBB（逗号分隔）。读不到返回空串。
+        /// </summary>
+        public string FollowChipColorsForAudit
+        {
+            get
+            {
+                if (BtnColorFollow == null) return "";
+                var row = BtnColorFollow.Content as System.Windows.Controls.StackPanel;
+                if (row == null || row.Children.Count == 0) return "";
+                var dot = row.Children[0] as System.Windows.Shapes.Ellipse;
+                if (dot == null) return "";
+                var s = dot.Fill as SolidColorBrush;
+                if (s != null) return HexOf(s.Color);
+                var g = dot.Fill as GradientBrush;
+                if (g == null) return "";
+                var b = new System.Text.StringBuilder();
+                foreach (var st in g.GradientStops)
+                {
+                    if (b.Length > 0) b.Append(",");
+                    b.Append(HexOf(st.Color));
+                }
+                return b.ToString();
+            }
+        }
+
+        /// <summary>兼容旧探针：按钮预览的第一个字符色（单色时即整词颜色）。</summary>
+        public string ThemeSwatchHexForAudit
+        {
+            get
+            {
+                string all = FollowChipColorsForAudit;
+                int comma = all.IndexOf(',');
+                return comma < 0 ? all : all.Substring(0, comma);
+            }
+        }
+
+        public int SwatchCountForAudit { get { return AllSwatches().Length; } }
+
+        /// <summary>整排色块 + 按钮在窗口坐标下的右端，是否不越过列右界（放不下时 Viewbox 已等比缩小）。</summary>
+        public bool ColorRowFitsForAudit
+        {
+            get
+            {
+                if (BtnColorFollow == null || ColorRowGrid == null) return true;
+                try
+                {
+                    Point end = BtnColorFollow.TransformToAncestor(this)
+                        .Transform(new Point(BtnColorFollow.ActualWidth, 0));
+                    Point colRight = ColorRowGrid.TransformToAncestor(this)
+                        .Transform(new Point(ColorRowGrid.ActualWidth, 0));
+                    return end.X <= colRight.X + 0.5;
+                }
+                catch (Exception) { return false; }
+            }
+        }
+
+        /// <summary>整排实际渲染宽度 / 自然宽度（≤1；小于 1 表示 Viewbox 已等比缩小）。</summary>
+        public double ColorRowScaleForAudit
+        {
+            get
+            {
+                if (ColorRow == null) return 0;
+                double natural = ColorRow.DesiredSize.Width;
+                if (natural <= 0.01) return 1;
+                var vb = ColorRow.Parent as System.Windows.Controls.Viewbox;
+                if (vb == null) return 1;
+                return vb.ActualWidth / natural;
+            }
         }
 
         private void OnSizeChanged(object sender, RoutedEventArgs e) { Emit(); }
@@ -2186,6 +2766,9 @@ namespace PerfOverlay.Views
         {
             if (_loading) return;
             ThemeManager.Apply(CollectTheme());
+            // 极光预设的渐变色点取自当前明暗字典（浅 / 深两套色标），换明暗要重画一次色块。
+            RefreshPresetSwatches();
+            RefreshFollowChip();
             // logo 固定用蓝底那版，不随主题换；这里重取只是为了 DPI 可能变了（换显示器后）
             ApplyLogo();
             // 语言按钮的字色取的是主题里的强调色/次要色，换主题后必须重取一次，
@@ -2216,6 +2799,10 @@ namespace PerfOverlay.Views
             ApplyTrayLock();
             RefreshProductTag();
             RefreshMetricLang();
+            // 语言切了，主题小窗里的标题/名称/提示是代码写入的，得跟着重建（开着才做）
+            RefreshThemePopupIfOpen();
+            // 「随主题」小按钮的文字也是代码写入的（逐字上色），跟着换语言重建
+            RefreshFollowChip();
         }
 
         /// <summary>
@@ -2272,6 +2859,7 @@ namespace PerfOverlay.Views
 
         private void LockFooterWidths()
         {
+            LockButtonWidth(BtnTheme, new[] { "L.ThemeBtn" });
             LockButtonWidth(BtnAbout, new[] { "L.AboutBtn" });
             LockButtonWidth(BtnDefaults, new[] { "L.ResetDefaults" });
             LockButtonWidth(BtnDone, new[] { "L.Done" });

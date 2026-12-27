@@ -42,6 +42,10 @@
     <sys:String x:Key="L.CpuTempWarnTip">CPU temperature unavailable — click for the reason</sys:String>
     <sys:String x:Key="L.GpuTemp">GPU temp</sys:String>
     <sys:String x:Key="L.GpuTempTip">Uses WDDM adapter performance data — no driver, no admin rights, works on NVIDIA / AMD</sys:String>
+    <sys:String x:Key="L.CpuFreq">CPU freq</sys:String>
+    <sys:String x:Key="L.CpuFreqTip">Effective clock = base clock × performance ratio; the overlay shows GHz to two decimals (e.g. 3.90); watch for throttling in games (power/thermal limits). Hover the overlay value for base clock and ratio</sys:String>
+    <sys:String x:Key="L.CorePeak">Core peak</sys:String>
+    <sys:String x:Key="L.CorePeakTip">Usage of the busiest logical core (CTOP). When total CPU is low but one core nears 100%, the game's main thread is the limit; hover for core index and average</sys:String>
     <sys:String x:Key="L.SecAppearance">Appearance</sys:String>
     <sys:String x:Key="L.Theme">Theme</sys:String>
     <sys:String x:Key="L.ThemeLight">Light</sys:String>
@@ -57,11 +61,8 @@
     <sys:String x:Key="L.ThresholdTip">Value turns red at CPU / GPU ≥ 80 °C or VRAM / RAM usage ≥ 90%; restores when it drops; invalid readings are never flagged.</sys:String>
     <sys:String x:Key="L.ThresholdWhat">Threshold alerts</sys:String>
     <sys:String x:Key="L.ColorWhite">White</sys:String>
-    <sys:String x:Key="L.ColorYellow">Yellow</sys:String>
-    <sys:String x:Key="L.ColorCyan">Cyan</sys:String>
-    <sys:String x:Key="L.ColorGreen">Green</sys:String>
-    <sys:String x:Key="L.ColorOrange">Orange</sys:String>
-    <sys:String x:Key="L.ColorNearBlack">Near black</sys:String>
+    <sys:String x:Key="L.ColorTheme">Theme</sys:String>
+    <sys:String x:Key="L.ColorThemeTip">Follow panel theme: overlay text follows the current panel theme (Aurora renders per-character gradient text) and updates when the theme changes; the seven swatches are the text colours of the seven themes from Sky to Aurora (picking one locks that colour), white stays the default and does not follow</sys:String>
     <sys:String x:Key="L.Outline">Text outline</sys:String>
     <sys:String x:Key="L.LayoutRow">Row</sys:String>
     <sys:String x:Key="L.LayoutCol">Col</sys:String>
@@ -189,6 +190,8 @@
     <sys:String x:Key="L.TipGpuNA">GPU usage unavailable</sys:String>
     <sys:String x:Key="L.TipCpuTempNA">CPU temp unavailable</sys:String>
     <sys:String x:Key="L.TipGpuTempNA">GPU temp unavailable</sys:String>
+    <sys:String x:Key="L.TipCpuFreqNA">CPU frequency unavailable</sys:String>
+    <sys:String x:Key="L.TipCorePeakNA">Core load unavailable</sys:String>
     <sys:String x:Key="L.StartupFailed">PerfOverlay failed to start:&#x0a;&#x0a;{0}&#x0a;&#x0a;Details in: {1}</sys:String>
     <sys:String x:Key="L.ErrNoVersion">No version number in the GitHub response</sys:String>
     <sys:String x:Key="L.ErrCheckPrefix">Check failed: {0}</sys:String>
@@ -211,6 +214,17 @@
     <sys:String x:Key="L.PrivFail">Failed to start: {0}</sys:String>
     <sys:String x:Key="L.PrivCodeSuffix">{0} (code {1})</sys:String>
     <sys:String x:Key="L.LangSwitchTip">Switch UI language (current: English)</sys:String>
+    <sys:String x:Key="L.ThemeBtn">Theme</sys:String>
+    <sys:String x:Key="L.ThemeTip">Panel theme: solid / gradient palettes that follow light and dark mode</sys:String>
+    <sys:String x:Key="L.ThemeTitle">Panel theme</sys:String>
+    <sys:String x:Key="L.ThemeSky">Sky</sys:String>
+    <sys:String x:Key="L.ThemeMint">Mint</sys:String>
+    <sys:String x:Key="L.ThemeSakura">Sakura</sys:String>
+    <sys:String x:Key="L.ThemeSea">Seasalt</sys:String>
+    <sys:String x:Key="L.ThemeDusk">Dusk</sys:String>
+    <sys:String x:Key="L.ThemeLatte">Latte</sys:String>
+    <sys:String x:Key="L.ThemeAurora">Aurora</sys:String>
+    <sys:String x:Key="L.ThemeHint">Click a dot to switch the panel theme; applies instantly. Click outside or press Esc to close</sys:String>
     <sys:String x:Key="L.HealthMissing">PresentMon.exe missing (tools folder next to the app)</sys:String>
     <sys:String x:Key="L.HealthNeedAdmin">Frame capture requires administrator rights</sys:String>
     <sys:String x:Key="L.HealthPmExited">PresentMon exited, waiting to retry</sys:String>

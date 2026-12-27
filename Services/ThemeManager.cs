@@ -181,10 +181,20 @@ namespace PerfOverlay.Services
             public System.Drawing.Color Hover;
             public System.Drawing.Color Separator;
 
-            public static MenuPalette Current()
+            /// <summary>兼容旧调用：不传面板主题时按晴空取色。</summary>
+            public static MenuPalette Current() { return Current(null); }
+
+            /// <summary>
+            /// v1.2.5：托盘右键菜单默认跟随面板主题（PanelTheme）。
+            /// 底 / 包边 / 悬停 / 分隔线取当前面板主题的配色（PanelTheme&lt;X&gt;Bg / Border 与其混色），
+            /// 文字仍取 TextPrimary —— 浅色主题是深字、深色主题是浅字，不会出现浅底白字；
+            /// 悬停文字用 AccentText（与面板强调色同一套明暗对比）。
+            /// 主题资源尚未就绪（比如设计期）时退回原来的 MenuBg 系。
+            /// </summary>
+            public static MenuPalette Current(string panelTheme)
             {
                 bool dark = IsDark;
-                return new MenuPalette
+                var p = new MenuPalette
                 {
                     Back = MenuColor("MenuBg", dark ? System.Drawing.Color.FromArgb(0x18, 0x20, 0x29) : System.Drawing.Color.White),
                     Border = MenuColor("MenuBorder", dark ? System.Drawing.Color.FromArgb(0x2A, 0x35, 0x44) : System.Drawing.Color.FromArgb(0xE2, 0xEC, 0xFA)),
@@ -194,6 +204,17 @@ namespace PerfOverlay.Services
                     Hover = MenuColor("MenuHover", dark ? System.Drawing.Color.FromArgb(0x21, 0x2C, 0x3C) : System.Drawing.Color.FromArgb(0xE9, 0xF0, 0xFE)),
                     Separator = MenuColor("MenuSeparator", dark ? System.Drawing.Color.FromArgb(0x2A, 0x35, 0x44) : System.Drawing.Color.FromArgb(0xED, 0xF2, 0xFA))
                 };
+
+                Color bg = Views.PanelTheme.SurfaceColor(panelTheme);
+                if (bg.A == 0) return p;
+                p.Back = System.Drawing.Color.FromArgb(bg.R, bg.G, bg.B);
+                Color bd = Views.PanelTheme.BorderColor(panelTheme);
+                if (bd.A != 0) p.Border = System.Drawing.Color.FromArgb(bd.R, bd.G, bd.B);
+                Color hov = Views.PanelTheme.MenuHoverColor(panelTheme);
+                if (hov.A != 0) p.Hover = System.Drawing.Color.FromArgb(hov.R, hov.G, hov.B);
+                Color sep = Views.PanelTheme.MenuSeparatorColor(panelTheme);
+                if (sep.A != 0) p.Separator = System.Drawing.Color.FromArgb(sep.R, sep.G, sep.B);
+                return p;
             }
         }
 

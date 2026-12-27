@@ -105,7 +105,8 @@
                             <Border x:Name="Ring" CornerRadius="14" BorderThickness="2"
                                     BorderBrush="{DynamicResource SwatchRing}"
                                     Background="{DynamicResource InputBg}" />
-                            <Border CornerRadius="8" Margin="6" Background="{TemplateBinding Background}" />
+                            <Border CornerRadius="8" Margin="6" Background="{TemplateBinding Background}"
+                                    BorderBrush="{DynamicResource SwatchEdge}" BorderThickness="1" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -119,17 +120,61 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+    <!-- v1.2.5：文字色「随主题」小按钮。比色块矮一圈、圆角胶囊形；
+         选中态（Tag="on"）用强调色边框 + AccentSoft 底，和色块的强调色选中环同一套语言。
+         按钮文字由代码逐字上色（= 当前主题的文字色 / 极光逐字渐变），本身就是预览。 -->
+        <Style x:Key="FollowChip" TargetType="Button">
+            <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{DynamicResource GhostBorder}" BorderThickness="1"
+                                CornerRadius="11" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoft}" />
+                            </Trigger>
+                            <!-- 选中态排在 hover 之后：悬停选中按钮时仍保持强调色边框 -->
+                            <Trigger Property="Tag" Value="on">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoft}" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
-    <Border BorderBrush="{DynamicResource WindowBorder}" BorderThickness="1">
+    <!-- v1.2.5：整窗一张主题底（PanelSurface）+ 整体 1px 包边 + 顶部高光层（PanelGloss）。
+         标题栏不再有自己的色块，和内容区连成同一块底；卡片用半透明 PanelCardBg
+         让主题色微微透上来。主题由 PanelTheme.Apply 按 PanelTheme 设置切资源键，
+         浅/深色由主题字典自动给出对应配色。 -->
+    <Border x:Name="PanelSurface" Background="{DynamicResource PanelThemeSkyBg}"
+            BorderBrush="{DynamicResource PanelThemeSkyBorder}" BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
+            <!-- 主题高光层：盖在主题底之上、所有内容之下（第一个子元素即最底层） -->
+            <Border x:Name="PanelGloss" Grid.RowSpan="2" IsHitTestVisible="False"
+                    Background="{DynamicResource PanelGloss}" />
+
             <!-- ================= 标题栏（单行，高 40） ================= -->
-            <Grid x:Name="TitleBarRoot" Grid.Row="0" Height="40" Background="{DynamicResource TitleBarBg}" MouseLeftButtonDown="OnTitleBarMouseDown">
+            <Grid x:Name="TitleBarRoot" Grid.Row="0" Height="40" Background="Transparent" MouseLeftButtonDown="OnTitleBarMouseDown">
                 <StackPanel Orientation="Horizontal" Margin="18,0" VerticalAlignment="Center">
                     <!-- 标题左侧的 logo：和托盘、exe 文件图标同源（内嵌 ico），
                          深浅两套由代码按当前有效主题挑，XAML 里不写死图片路径。 -->
@@ -192,7 +237,7 @@
                      顺序即浮窗显示顺序（从上到下、从左到右）；名称点击即改。
                      所有 CheckBox 仍保留原有 x:Name 与事件，代码把它们从池子里取出来
                      包进模块 —— 这样 Bind / Collect / RefreshTempUi 一行都不用改。 -->
-                <Border x:Name="CardDisplay" Grid.Row="0" Grid.Column="0" Style="{StaticResource Card}" Padding="14,12">
+                <Border x:Name="CardDisplay" Grid.Row="0" Grid.Column="0" Style="{StaticResource Card}" Background="{DynamicResource PanelCardBg}" Padding="14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -293,12 +338,21 @@
                                       Style="{StaticResource Switch}" Content="{DynamicResource L.GpuTemp}"
                                       ToolTip="{DynamicResource L.GpuTempTip}"
                                       Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <!-- v1.2.5：CPU 有效频率（降频观察）与单核峰值 TOP（主线程瓶颈）。 -->
+                            <CheckBox x:Name="ChkCpuFreq"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.CpuFreq}"
+                                      ToolTip="{DynamicResource L.CpuFreqTip}"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <CheckBox x:Name="ChkCorePeak"
+                                      Style="{StaticResource Switch}" Content="{DynamicResource L.CorePeak}"
+                                      ToolTip="{DynamicResource L.CorePeakTip}"
+                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
                         </Grid>
                     </Grid>
                 </Border>
 
                 <!-- ===== 右上：外观 ===== -->
-                <Border x:Name="CardAppearance" Grid.Row="0" Grid.Column="2" Style="{StaticResource Card}" Padding="15,13">
+                <Border x:Name="CardAppearance" Grid.Row="0" Grid.Column="2" Style="{StaticResource Card}" Background="{DynamicResource PanelCardBg}" Padding="15,13">
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="TxtTitleAppearance" Text="{DynamicResource L.SecAppearance}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
 
@@ -405,7 +459,7 @@
                                        Foreground="{DynamicResource TextSecondary}" />
                         </Grid>
 
-                        <Grid Margin="0,0,0,12">
+                        <Grid x:Name="ColorRowGrid" Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="84" />
                                 <ColumnDefinition Width="*" />
@@ -432,27 +486,46 @@
                                     </Border.ToolTip>
                                 </Border>
                             </StackPanel>
-                            <StackPanel x:Name="ColorRow" Grid.Column="1" Orientation="Horizontal"
-                                        VerticalAlignment="Center">
-                                <RadioButton x:Name="Sw0" Style="{StaticResource Swatch}" Tag="#FFFFFF"
-                                             Background="#FFFFFF" ToolTip="{DynamicResource L.ColorWhite}" GroupName="color"
-                                             Checked="OnColorChanged" />
-                                <RadioButton x:Name="Sw1" Style="{StaticResource Swatch}" Tag="#FFD84D"
-                                             Background="#FFD84D" ToolTip="{DynamicResource L.ColorYellow}" GroupName="color"
-                                             Checked="OnColorChanged" />
-                                <RadioButton x:Name="Sw2" Style="{StaticResource Swatch}" Tag="#5CE1E6"
-                                             Background="#5CE1E6" ToolTip="{DynamicResource L.ColorCyan}" GroupName="color"
-                                             Checked="OnColorChanged" />
-                                <RadioButton x:Name="Sw3" Style="{StaticResource Swatch}" Tag="#7DFF9E"
-                                             Background="#7DFF9E" ToolTip="{DynamicResource L.ColorGreen}" GroupName="color"
-                                             Checked="OnColorChanged" />
-                                <RadioButton x:Name="Sw4" Style="{StaticResource Swatch}" Tag="#FF9F45"
-                                             Background="#FF9F45" ToolTip="{DynamicResource L.ColorOrange}" GroupName="color"
-                                             Checked="OnColorChanged" />
-                                <RadioButton x:Name="Sw5" Style="{StaticResource Swatch}" Tag="#101418"
-                                             Background="#101418" ToolTip="{DynamicResource L.ColorNearBlack}" GroupName="color"
-                                             Checked="OnColorChanged" Margin="0" />
-                            </StackPanel>
+                            <!-- v1.2.5 第 2 轮：文字颜色 = 白（默认）+ 晴空到极光七套主题各自的文字色
+                                 （Tag 存 token：sky/mint/sakura/sea/dusk/latte/aurora；极光是渐变色点）
+                                 + 末尾「随主题」小按钮（BtnColorFollow，自动跟随当前面板主题）。
+                                 七档预设是「锁死某主题的文字色」，不随面板主题变；「随主题」才跟着变。
+                                 预览色块由代码按主题文字色填入（RefreshPresetSwatches），与浮窗实际一致。
+                                 整排套 Viewbox：放不下时整体等比缩小（DownOnly），不换行、不越出列宽。 -->
+                            <Viewbox Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly"
+                                     HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <StackPanel x:Name="ColorRow" Orientation="Horizontal"
+                                            VerticalAlignment="Center">
+                                    <RadioButton x:Name="Sw0" Style="{StaticResource Swatch}" Tag="#FFFFFF"
+                                                 Background="#FFFFFF" ToolTip="{DynamicResource L.ColorWhite}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <RadioButton x:Name="Sw1" Style="{StaticResource Swatch}" Tag="sky"
+                                                 Background="#8CC4FF" ToolTip="{DynamicResource L.ThemeSky}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <RadioButton x:Name="Sw2" Style="{StaticResource Swatch}" Tag="mint"
+                                                 Background="#7BE3BA" ToolTip="{DynamicResource L.ThemeMint}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <RadioButton x:Name="Sw3" Style="{StaticResource Swatch}" Tag="sakura"
+                                                 Background="#FFA8D0" ToolTip="{DynamicResource L.ThemeSakura}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <RadioButton x:Name="Sw4" Style="{StaticResource Swatch}" Tag="sea"
+                                                 Background="#6ADCE8" ToolTip="{DynamicResource L.ThemeSea}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <RadioButton x:Name="Sw5" Style="{StaticResource Swatch}" Tag="dusk"
+                                                 Background="#C2ABFF" ToolTip="{DynamicResource L.ThemeDusk}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <RadioButton x:Name="Sw6" Style="{StaticResource Swatch}" Tag="latte"
+                                                 Background="#F5CB92" ToolTip="{DynamicResource L.ThemeLatte}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <RadioButton x:Name="Sw7" Style="{StaticResource Swatch}" Tag="aurora"
+                                                 Background="#C9B8FF" ToolTip="{DynamicResource L.ThemeAurora}" GroupName="color"
+                                                 Checked="OnColorChanged" />
+                                    <Button x:Name="BtnColorFollow" Style="{StaticResource FollowChip}"
+                                            Margin="2,0,0,0" VerticalAlignment="Center"
+                                            ToolTip="{DynamicResource L.ColorThemeTip}"
+                                            Click="OnColorFollowClick" />
+                                </StackPanel>
+                            </Viewbox>
                         </Grid>
 
                         <!-- 描边开关与横/竖排按钮同一行：按钮贴在右侧，与开关文字之间留 8 DIP。
@@ -486,7 +559,7 @@
                 </Border>
 
                 <!-- ===== 左下：行为 ===== -->
-                <Border x:Name="CardBehavior" Grid.Row="2" Grid.Column="0" Style="{StaticResource Card}" Padding="15,13">
+                <Border x:Name="CardBehavior" Grid.Row="2" Grid.Column="0" Style="{StaticResource Card}" Background="{DynamicResource PanelCardBg}" Padding="15,13">
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="TxtTitleBehavior" Text="{DynamicResource L.SecBehavior}" Style="{StaticResource SectionTitle}" Margin="0,0,0,8" />
 
@@ -639,7 +712,7 @@
                          采集目标占中间的星号行并垂直居中，状态行贴底。
                          这样卡片被拉高时多出来的高度会**均分**到两处留白，
                          而不是全堆在「采集目标」和状态行之间那一块。 -->
-                    <Border x:Name="CardFrame" Grid.Row="0" Style="{StaticResource Card}" Padding="15,13">
+                    <Border x:Name="CardFrame" Grid.Row="0" Style="{StaticResource Card}" Background="{DynamicResource PanelCardBg}" Padding="15,13">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -710,6 +783,12 @@
                              那句话的价值远不如「切换语言按钮不跳」，所以把信息挪进
                              「完成」按钮的 tooltip，底栏留给按钮。 -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <!-- v1.2.5：面板主题。点开弹出一扇小窗，一排小圆点分别预览
+                                 纯色主题与渐变主题，点圆点即换面板配色。 -->
+                            <Button x:Name="BtnTheme" Style="{StaticResource GhostButton}"
+                                    Content="{DynamicResource L.ThemeBtn}"
+                                    Padding="8,6" Margin="0,0,8,0" Click="OnThemeClick"
+                                    ToolTip="{DynamicResource L.ThemeTip}" />
                             <!-- 语言切换：中/Eng 两个词都印在按钮上，当前语言那个用强调色 ——
                                  这样既看得出「现在是哪个」，也看得出「按下去会变成哪个」。
                                  两个 TextBlock 的字色由 RefreshLangUi() 按当前语言切。 -->
@@ -745,6 +824,14 @@
                 <!-- 宿主只负责定位与尺寸（透明、无边框）；唯一的框画在挂进来的内容容器上，
                      否则宿主 + 内容各画一层 1px 圆角边，贴在一起就是「双框」。 -->
                 <Border x:Name="NamePopupShell" Background="Transparent"
+                        HorizontalAlignment="Left" VerticalAlignment="Top" />
+            </Grid>
+
+            <!-- v1.2.5 主题小窗：内嵌浮层，一排小圆点预览面板主题；点圆点立即切换 -->
+            <Grid x:Name="ThemePopupLayer" Grid.RowSpan="2" Visibility="Collapsed"
+                  Panel.ZIndex="70" Background="Transparent"
+                  PreviewMouseDown="OnThemePopupLayerDown">
+                <Border x:Name="ThemePopupShell" Background="Transparent"
                         HorizontalAlignment="Left" VerticalAlignment="Top" />
             </Grid>
         </Grid>

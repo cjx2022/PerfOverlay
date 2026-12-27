@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -37,6 +37,14 @@ namespace PerfOverlay.Services
 
         [DataMember(Order = 25)] public bool ShowCpuTemp = false;  // CT：CPU 温度
         [DataMember(Order = 26)] public bool ShowGpuTemp = false;  // GT：GPU 温度
+
+        // v1.2.5 新增两项（默认关闭；关闭时不建探针、不占资源）：
+        // CS = CPU 频率（观察游戏里是否降频），CTOP = 最忙单核占用（单线程瓶颈）。
+        [DataMember(Order = 51)] public bool ShowCpuFreq = false;
+        [DataMember(Order = 52)] public bool ShowCorePeak = false;
+
+        // v1.2.5 设置面板主题：Sky / Mint / Sakura / Sea / Dusk / Latte / Aurora
+        [DataMember(Order = 53)] public string PanelTheme = "Sky";
 
         /// <summary>
         /// FT 帧时：相邻两次 Present 的间隔（毫秒），取 1 秒窗口的中位数。
@@ -105,6 +113,8 @@ namespace PerfOverlay.Services
         [DataMember(Order = 31)] public bool ColumnLayout = false;
 
         /// <summary>文字颜色 "#RRGGBB"。默认纯白。</summary>
+        // 浮窗文字色：十六进制色（默认 #FFFFFF 白，不跟随），或 "theme" = 随面板主题
+        // （取 PanelTheme<X>Text，切主题 / 明暗自动跟随）。
         [DataMember(Order = 19)] public string TextColor = "#FFFFFF";
         /// <summary>是否给文字加描边（关掉后只剩纯色文字）。</summary>
         [DataMember(Order = 20)] public bool ShowOutline = true;
@@ -138,11 +148,14 @@ namespace PerfOverlay.Services
         [DataMember(Order = 48)] public string NameCpuTemp = "";
         [DataMember(Order = 49)] public string NameGpuTemp = "";
         [DataMember(Order = 50)] public string NameClock = "";
+        [DataMember(Order = 54)] public string NameCpuFreq = "";
+        [DataMember(Order = 55)] public string NameCorePeak = "";
 
         /// <summary>显示项 key 的白名单与默认顺序（也是默认名称的索引）。</summary>
         public static readonly string[] MetricKeys =
         {
-            "fps", "low", "ft", "cpu", "mem", "vram", "gpu", "ct", "gt", "clock"
+            "fps", "low", "ft", "cpu", "mem", "vram", "gpu", "ct", "gt", "clock",
+            "cf", "top"
         };
 
         /// <summary>浮窗上的默认标签。时间块没有标签，给空串。</summary>
@@ -159,6 +172,8 @@ namespace PerfOverlay.Services
                 case "gpu": return "GPU";
                 case "ct": return "CT";
                 case "gt": return "GT";
+                case "cf": return "CS";
+                case "top": return "CTOP";
                 default: return "";
             }
         }
@@ -214,6 +229,8 @@ namespace PerfOverlay.Services
                 case "ct": v = NameCpuTemp; break;
                 case "gt": v = NameGpuTemp; break;
                 case "clock": v = NameClock; break;
+                case "cf": v = NameCpuFreq; break;
+                case "top": v = NameCorePeak; break;
             }
             if (string.IsNullOrEmpty(v)) return DefaultMetricName(key);
             return v;
@@ -237,6 +254,8 @@ namespace PerfOverlay.Services
                 case "ct": return NameCpuTemp ?? "";
                 case "gt": return NameGpuTemp ?? "";
                 case "clock": return NameClock ?? "";
+                case "cf": return NameCpuFreq ?? "";
+                case "top": return NameCorePeak ?? "";
                 default: return "";
             }
         }
@@ -256,6 +275,8 @@ namespace PerfOverlay.Services
                 case "ct": NameCpuTemp = v; break;
                 case "gt": NameGpuTemp = v; break;
                 case "clock": NameClock = v; break;
+                case "cf": NameCpuFreq = v; break;
+                case "top": NameCorePeak = v; break;
             }
         }
 
@@ -301,7 +322,8 @@ namespace PerfOverlay.Services
         public bool AnyMetricVisible()
         {
             return ShowCpu || ShowMemory || ShowFps || ShowLowFps || ShowVram
-                || ShowClock || ShowGpu || ShowCpuTemp || ShowGpuTemp || ShowFrameTime;
+                || ShowClock || ShowGpu || ShowCpuTemp || ShowGpuTemp || ShowFrameTime
+                || ShowCpuFreq || ShowCorePeak;
         }
 
         /// <summary>是否需要向 nvml.dll 要数据（GPU 温度与 GPU 利用率共用一份句柄）。</summary>
@@ -336,6 +358,30 @@ namespace PerfOverlay.Services
             // 1.1.0 起记屏幕。空串的语义就是「主屏」，与老配置的行为一致，不需要额外分支；
             // 这里只是把 null 归一成空串，省得序列化出一堆 "MonitorId":null。
             if (s.MonitorId == null) s.MonitorId = "";
+
+            // 1.2.5 起有面板主题。非法值 / 旧配置缺字段（null）一律回落晴空，
+            // 开发期旧材质名（Acrylic 等）在这里一并迁到相近主题。
+            s.PanelTheme = Views.PanelTheme.Normalize(s.PanelTheme);
+
+            // 1.2.5 起文字色多一档 "theme"（随主题）与七档主题预设 token（sky..aurora）；
+            // 空值回落白，十六进制统一大写。
+            if (string.IsNullOrEmpty(s.TextColor)) s.TextColor = "#FFFFFF";
+            else if (Views.PanelTheme.IsTextFollow(s.TextColor)) s.TextColor = Views.PanelTheme.TextFollow;
+            else if (Views.PanelTheme.IsPreset(s.TextColor))
+                s.TextColor = Views.PanelTheme.PresetMode(s.TextColor).ToLowerInvariant();
+            else
+            {
+                string up = s.TextColor.Trim().ToUpperInvariant();
+                // 开发期（未发布）的旧五色槽位迁移到最接近的主题预设
+                switch (up)
+                {
+                    case "#FFD84D": case "#FF9F45": s.TextColor = "latte"; break;
+                    case "#5CE1E6": s.TextColor = "sea"; break;
+                    case "#7DFF9E": s.TextColor = "mint"; break;
+                    case "#101418": s.TextColor = "#FFFFFF"; break;
+                    default: s.TextColor = up; break;
+                }
+            }
 
             return s;
         }

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.4 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.4 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.5 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.5 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
@@ -36,13 +36,15 @@
 | CT | off | CPU temperature, registers first, ACPI fallback |
 | GT | off | GPU temperature, no driver and no admin needed |
 | Time | off | Hour:minute, reorderable like any other metric |
+| CPU frequency | off | Effective clock in GHz to two decimals (e.g. 3.90); hover for base and percentage |
+| Core peak | off | Busiest logical core usage (CTOP); hover for core index and average |
 
 Only **FPS** and **1% Low** are on at first launch — the default is one short line. Metrics you leave off never open a counter and hold no handles.
 
-- **Appearance**: theme Light / Dark / System (instant) · font size S / M / L · six text colors · text outline · opacity 30–100% · refresh 0.25–2 s · horizontal / vertical layout
+- **Appearance**: theme Light / Dark / System (instant) · font size S / M / L · text colours = white (default) + the seven panel theme text colours (Sky / Mint / Sakura / Seasalt / Dusk / Latte / Aurora) + a "Theme" chip at the end (follows the current panel theme; Aurora renders per-character gradient text) · text outline · opacity 30–100% · refresh 0.25–2 s · horizontal / vertical layout · panel theme Sky / Mint / Sakura / Seasalt / Dusk / Latte / Aurora (gradient)
 - **Language**: Chinese / English, one click in the footer (instant, no restart); follows the Windows display language on first launch
 - **Items**: drag to reorder (left column top-down, then the right column) · click the name bubble to rename a metric on the overlay, with one-click restore
-- **Interaction**: drag to move (position is remembered) · double-click to open the panel · right-click menu (panel / hide / exit) · tray double-click opens the panel
+- **Interaction**: drag to move (position is remembered) · double-click to open the panel · right-click menu (panel / hide / exit; the overlay menu and tray menu take their background / rim / hover colours from the panel theme by default) · tray double-click opens the panel
 - **Behavior**: lock position · click-through · start at login · tray icon · monitor selection · reset to the top-right corner
 - **Color shift**: temperature ≥ 80 °C and memory / VRAM ≥ 90% turn the number red, and it reverts when the reading comes back down
 
@@ -58,6 +60,8 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 - **VRAM**: `\GPU Adapter Memory(*)\Dedicated Usage` matched to the adapter by LUID, identical to Task Manager.
 - **GPU**: `\GPU Engine`, busiest engine selected, same source as Task Manager.
 - **CT / GT**: CT reads the die registers when the temperature component is installed, otherwise falls back to the firmware ACPI thermal zone; GT uses WDDM adapter performance data.
+- **CPU frequency (CS)**: `Processor Frequency × % Processor Performance` (PDH), with the base clock from the registry `~MHz` as fallback. The overlay shows GHz to two decimals (e.g. 3.90) without a unit; an effective clock below base means throttling (power or thermal limit).
+- **Core peak (CTOP)**: `NtQuerySystemInformation(SystemProcessorPerformanceInformation)`. The busiest logical core exposes a single-thread-bound game.
 - Multiple swapchains: only the busiest one counts, a frame is never counted twice. Electron / Chromium apps fall back to the GPU child process by name, so the overlay doesn't go `N/A` just because the main process doesn't present.
 
 ## Known limitations
@@ -75,7 +79,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 
 ## Download and usage
 
-1. Grab `PerfOverlay-1.2.4.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
+1. Grab `PerfOverlay-1.2.5.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
 2. Run it. First launch asks for administrator once (needed for frame capture).
 3. The overlay appears in the top-right corner. Double-click it, or click the tray icon, to open the control panel.
 
@@ -86,6 +90,17 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
 
 ## Changelog
+
+### v1.2.5 (vs v1.2.4)
+
+**Monitoring**
+
+- New **CPU frequency** (GHz, two decimals) and **core peak** (busiest logical core usage); hover for details.
+
+**UI**
+
+- **New themes**: Sky / Mint / Sakura / Seasalt / Dusk / Latte / Aurora (gradient); the panel and context menus follow the theme.
+- **Text colour**: white + the seven theme text colours + "Theme" follow mode; Aurora renders as per-character gradient text.
 
 ### v1.2.4 (vs v1.2.3.1)
 
@@ -98,7 +113,6 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 - **Tray menu selection highlight didn't fill the row.**
 - **Position button labels were clipped on the English UI.**
 
-> Starting with v1.2.4, no new features are added — only major bugs will be fixed.
 
 ### v1.2.3.1 (vs v1.2.3)
 

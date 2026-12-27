@@ -54,6 +54,19 @@ namespace PerfOverlay.Controls
             DependencyProperty.Register("TextAlignment", typeof(TextAlignment), typeof(OutlineText),
                 new FrameworkPropertyMetadata(TextAlignment.Left, FrameworkPropertyMetadataOptions.AffectsRender));
 
+        /// <summary>
+        /// 逐字渐变（极光文字色）：非空时按色标给每个字符单独取色（第 i 位取 i/(n-1) 处），
+        /// 一字符一色拼成渐变字；为空时走原来的单色 Fill。只影响渲染，不影响测量宽度。
+        /// </summary>
+        public static readonly DependencyProperty GradientStopsProperty =
+            DependencyProperty.Register("GradientStops", typeof(GradientStopCollection), typeof(OutlineText),
+                new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        /// <summary>渐变字的整体不透明度系数（1 = 不透明；标签用 0xE6/255）。</summary>
+        public static readonly DependencyProperty CharAlphaProperty =
+            DependencyProperty.Register("CharAlpha", typeof(double), typeof(OutlineText),
+                new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
         public string Text
         {
             get { return (string)GetValue(TextProperty); }
@@ -97,6 +110,18 @@ namespace PerfOverlay.Controls
             set { SetValue(TextAlignmentProperty, value); }
         }
 
+        public GradientStopCollection GradientStops
+        {
+            get { return (GradientStopCollection)GetValue(GradientStopsProperty); }
+            set { SetValue(GradientStopsProperty, value); }
+        }
+
+        public double CharAlpha
+        {
+            get { return (double)GetValue(CharAlphaProperty); }
+            set { SetValue(CharAlphaProperty, value); }
+        }
+
         // 字体统一从 Services.UiFonts 取，别在这里另写一份字面量：
         // 浮窗的宽高是「先按这个字体量字宽、再定 SizeToContent」算出来的，
         // 一旦这里与界面的 UiFont 不是同一个，浮窗就会按错误的宽度自适应（表现为文字贴边或被裁）。
@@ -110,6 +135,18 @@ namespace PerfOverlay.Controls
         private double _ftSize;
         private double _ftPpd;
         private FontWeight _ftWeight;
+
+        // 渐变字用的逐字缓存：每个字符一份 FormattedText + 一支冻结实色刷。
+        // 只在 Text / 字号 / 字重 / DPI / 色标 / 透明度 任一变化时重建，其余渲染复用；
+        // 只存最近一次，数量等于当前文本字数（几位到十几位），换值即整组替换。
+        private FormattedText[] _gcChars;
+        private SolidColorBrush[] _gcBrushes;
+        private string _gcText;
+        private double _gcSize;
+        private FontWeight _gcWeight;
+        private double _gcPpd;
+        private GradientStopCollection _gcStops;
+        private double _gcAlpha;
 
         private static readonly System.Collections.Generic.Dictionary<FontWeight, Typeface> Typefaces
             = new System.Collections.Generic.Dictionary<FontWeight, Typeface>();
@@ -209,7 +246,79 @@ namespace PerfOverlay.Controls
                 dc.DrawGeometry(outline, PenFor(outline, OutlineWidth), geo);
             }
 
+            // 逐字渐变：描边仍是整段一次画（形状不变），填色按字符逐位取渐变色。
+            GradientStopCollection stops = GradientStops;
+            if (stops != null && stops.Count > 0)
+            {
+                EnsureCharCache(ppd);
+                if (_gcChars != null)
+                {
+                    double cx = x;
+                    for (int i = 0; i < _gcChars.Length; i++)
+                    {
+                        var cg = _gcChars[i].BuildGeometry(new Point(cx, pad));
+                        if (cg != null) dc.DrawGeometry(_gcBrushes[i], null, cg);
+                        cx += _gcChars[i].WidthIncludingTrailingWhitespace;
+                    }
+                    return;
+                }
+            }
+
             if (Fill != null) dc.DrawGeometry(Fill, null, geo);
+        }
+
+        /// <summary>
+        /// 渐变字缓存：按当前文本逐字建 FormattedText，每字颜色取 PanelTheme.CharColors
+        /// （第 i 位 = 色标 t=i/(n-1) 处颜色 × CharAlpha）。缓存键不匹配才重建。
+        /// </summary>
+        private void EnsureCharCache(double pixelsPerDip)
+        {
+            string text = Text ?? "";
+            GradientStopCollection stops = GradientStops;
+            double alpha = CharAlpha;
+            if (_gcChars != null && _gcText == text && _gcSize == FontSize
+                && _gcWeight == FontWeight && _gcPpd == pixelsPerDip
+                && ReferenceEquals(_gcStops, stops) && _gcAlpha == alpha)
+                return;
+
+            int n = text.Length;
+            var chars = new FormattedText[n];
+            var brushes = new SolidColorBrush[n];
+            var tf = TypefaceFor(FontWeight);
+            Color[] cols = PerfOverlay.Views.PanelTheme.CharColors(text, stops, alpha);
+            for (int i = 0; i < n; i++)
+            {
+                chars[i] = new FormattedText(text.Substring(i, 1), CultureInfo.CurrentUICulture,
+                                             FlowDirection.LeftToRight, tf, FontSize, Brushes.White, pixelsPerDip);
+                Color c = cols != null && i < cols.Length ? cols[i] : Colors.White;
+                var b = new SolidColorBrush(c);
+                b.Freeze();
+                brushes[i] = b;
+            }
+            _gcChars = chars;
+            _gcBrushes = brushes;
+            _gcText = text;
+            _gcSize = FontSize;
+            _gcWeight = FontWeight;
+            _gcPpd = pixelsPerDip;
+            _gcStops = stops;
+            _gcAlpha = alpha;
+        }
+
+        /// <summary>
+        /// 诊断用：当前渐变字每个字符实际用的颜色（#AARRGGBB 列表）；单色模式返回空数组。
+        /// 与渲染走同一套 PanelTheme.CharColors，不另算一份。
+        /// </summary>
+        public string[] CharColorsForAudit()
+        {
+            if (GradientStops == null || GradientStops.Count == 0) return new string[0];
+            Color[] cols = PerfOverlay.Views.PanelTheme.CharColors(Text ?? "", GradientStops, CharAlpha);
+            if (cols == null) return new string[0];
+            var res = new string[cols.Length];
+            for (int i = 0; i < cols.Length; i++)
+                res[i] = "#" + cols[i].A.ToString("X2") + cols[i].R.ToString("X2")
+                             + cols[i].G.ToString("X2") + cols[i].B.ToString("X2");
+            return res;
         }
     }
 }

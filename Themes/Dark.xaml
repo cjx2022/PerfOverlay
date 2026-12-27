@@ -38,6 +38,7 @@
     <Color x:Key="WarnHoverColor">#FFFFBB55</Color>
     <Color x:Key="SwatchRingColor">#FF33404F</Color>
     <Color x:Key="SwatchRingHoverColor">#FF4E6178</Color>
+    <Color x:Key="SwatchEdgeColor">#66FFFFFF</Color>
     <Color x:Key="SwitchTrackOffColor">#FF34404F</Color>
     <Color x:Key="SwitchKnobColor">#FFE3ECF7</Color>
     <Color x:Key="ScrollThumbColor">#FF3A4757</Color>
@@ -84,6 +85,7 @@
     <SolidColorBrush x:Key="WarningHover" Color="{StaticResource WarnHoverColor}" />
     <SolidColorBrush x:Key="SwatchRing" Color="{StaticResource SwatchRingColor}" />
     <SolidColorBrush x:Key="SwatchRingHover" Color="{StaticResource SwatchRingHoverColor}" />
+    <SolidColorBrush x:Key="SwatchEdge" Color="{StaticResource SwatchEdgeColor}" />
     <SolidColorBrush x:Key="SwitchTrackOff" Color="{StaticResource SwitchTrackOffColor}" />
     <SolidColorBrush x:Key="SwitchKnob" Color="{StaticResource SwitchKnobColor}" />
     <SolidColorBrush x:Key="ScrollThumb" Color="{StaticResource ScrollThumbColor}" />
@@ -101,5 +103,69 @@
     <SolidColorBrush x:Key="GlassShadow" Color="{StaticResource GlassShadowColor}" />
     <SolidColorBrush x:Key="GlassAccentFill" Color="{StaticResource GlassAccentFillColor}" />
     <SolidColorBrush x:Key="GlassAccentHover" Color="{StaticResource GlassAccentHoverColor}" />
+
+
+    <!-- ===== 设置面板主题（v1.2.5）=====
+         整窗一张主题底 + 描边 + 顶部高光层；背景一律 DynamicResource 引用，
+         切主题只换键，浅/深色由本字典自动给出对应变体。
+         纯色主题 6 款 + 渐变主题「极光」（原炫彩毛玻璃配色）。
+         圆点键 PanelTheme<X>Dot 给小窗里那一排小圆点用，明暗切换自动换色。 -->
+    <Color x:Key="PanelCardBgColor">#E0131922</Color>
+    <SolidColorBrush x:Key="PanelCardBg" Color="{StaticResource PanelCardBgColor}" />
+
+    <LinearGradientBrush x:Key="PanelGloss" StartPoint="0,0" EndPoint="0.4,1">
+        <GradientStop Color="#1FFFFFFF" Offset="0" />
+        <GradientStop Color="#00FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="PanelThemeSkyBg" Color="#17243A" />
+    <SolidColorBrush x:Key="PanelThemeSkyBorder" Color="#3D5C8C" />
+    <SolidColorBrush x:Key="PanelThemeSkyDot" Color="#6FA8FF" />
+    <SolidColorBrush x:Key="PanelThemeSkyText" Color="#8CC4FF" />
+
+    <SolidColorBrush x:Key="PanelThemeMintBg" Color="#14261E" />
+    <SolidColorBrush x:Key="PanelThemeMintBorder" Color="#356B52" />
+    <SolidColorBrush x:Key="PanelThemeMintDot" Color="#63C9A1" />
+    <SolidColorBrush x:Key="PanelThemeMintText" Color="#7BE3BA" />
+
+    <SolidColorBrush x:Key="PanelThemeSakuraBg" Color="#2A1A22" />
+    <SolidColorBrush x:Key="PanelThemeSakuraBorder" Color="#7A465C" />
+    <SolidColorBrush x:Key="PanelThemeSakuraDot" Color="#F08BB4" />
+    <SolidColorBrush x:Key="PanelThemeSakuraText" Color="#FFA8D0" />
+
+    <SolidColorBrush x:Key="PanelThemeSeaBg" Color="#12262A" />
+    <SolidColorBrush x:Key="PanelThemeSeaBorder" Color="#326A72" />
+    <SolidColorBrush x:Key="PanelThemeSeaDot" Color="#58C3CF" />
+    <SolidColorBrush x:Key="PanelThemeSeaText" Color="#6ADCE8" />
+
+    <SolidColorBrush x:Key="PanelThemeDuskBg" Color="#201A36" />
+    <SolidColorBrush x:Key="PanelThemeDuskBorder" Color="#594B8A" />
+    <SolidColorBrush x:Key="PanelThemeDuskDot" Color="#A68CF0" />
+    <SolidColorBrush x:Key="PanelThemeDuskText" Color="#C2ABFF" />
+
+    <SolidColorBrush x:Key="PanelThemeLatteBg" Color="#2A2118" />
+    <SolidColorBrush x:Key="PanelThemeLatteBorder" Color="#6D5238" />
+    <SolidColorBrush x:Key="PanelThemeLatteDot" Color="#E0B074" />
+    <SolidColorBrush x:Key="PanelThemeLatteText" Color="#F5CB92" />
+
+    <LinearGradientBrush x:Key="PanelThemeAuroraBg" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#523892" Offset="0" />
+        <GradientStop Color="#1F447C" Offset="0.32" />
+        <GradientStop Color="#165E64" Offset="0.64" />
+        <GradientStop Color="#6E2E5A" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="PanelThemeAuroraBorder" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#F2C49BFF" Offset="0" />
+        <GradientStop Color="#F27FC4FF" Offset="0.35" />
+        <GradientStop Color="#F28BFFE2" Offset="0.7" />
+        <GradientStop Color="#F2FF9EC8" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="PanelThemeAuroraDot" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#C49BFF" Offset="0" />
+        <GradientStop Color="#7FC4FF" Offset="0.35" />
+        <GradientStop Color="#8BFFE2" Offset="0.7" />
+        <GradientStop Color="#FF9EC8" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="PanelThemeAuroraText" Color="#C9B8FF" />
 
 </ResourceDictionary>

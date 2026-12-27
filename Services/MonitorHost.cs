@@ -62,6 +62,25 @@ namespace PerfOverlay.Services
         public bool FrameTimeOk;
         public int FrameTimeSamples;
         public string FrameTimeDetail = "";
+
+        // ---- 1.2.5 新增：CPU 有效频率（默认关闭）----
+        /// <summary>有效频率 = 标称频率 × 性能比例 / 100（MHz）。</summary>
+        public double CpuFreqMhz;
+        public double CpuFreqBaseMhz;
+        public double CpuFreqPerfPct;
+        public bool CpuFreqOk;
+        public string CpuFreqDetail = "";
+
+        // ---- 1.2.5 新增：单核峰值 TOP（默认关闭）----
+        /// <summary>最忙单核的占用率（0~100）。</summary>
+        public double CorePeakPercent;
+        /// <summary>最忙的是哪一核（0 基逻辑处理器序号）。</summary>
+        public int CorePeakIndex;
+        public int CorePeakCount;
+        /// <summary>所有核的平均占用率，给 tooltip 对比用。</summary>
+        public double CorePeakTotalPercent;
+        public bool CorePeakOk;
+        public string CorePeakDetail = "";
     }
 
     /// <summary>
@@ -106,6 +125,11 @@ namespace PerfOverlay.Services
         private PawnIoCpuTemp _pawnTemp;
         /// <summary>保护 _pawnTemp 的创建/替换/释放：采样线程与 UI 线程都会碰它。</summary>
         private readonly object _tempGate = new object();
+
+        // 1.2.5：CPU 有效频率（PDH 两个计数器，单查询）与单核峰值（NtQuerySystemInformation）。
+        // 两个都按开关懒建，关掉即 Dispose —— 不在常驻路径上留额外内存。
+        private CpuFreqProbe _cpuFreq;
+        private CoreLoadProbe _coreLoad;
 
         private bool _framesStarted;
         private string _framesWhy = "";
@@ -490,6 +514,28 @@ namespace PerfOverlay.Services
                 _nvml = null;
                 _nvmlTried = false;
             }
+
+            // ---- CPU 有效频率 ----
+            if (s.ShowCpuFreq)
+            {
+                if (_cpuFreq == null) _cpuFreq = new CpuFreqProbe();
+            }
+            else if (_cpuFreq != null)
+            {
+                _cpuFreq.Dispose();
+                _cpuFreq = null;
+            }
+
+            // ---- 单核峰值 ----
+            if (s.ShowCorePeak)
+            {
+                if (_coreLoad == null) _coreLoad = new CoreLoadProbe();
+            }
+            else if (_coreLoad != null)
+            {
+                _coreLoad.Dispose();
+                _coreLoad = null;
+            }
         }
 
         private MetricsSnapshot Build(AppSettings s)
@@ -507,6 +553,8 @@ namespace PerfOverlay.Services
             if (s != null && s.ShowGpu) FillGpuUsage(snap);
             if (s != null && s.ShowGpuTemp) FillGpuTemp(snap);
             if (s != null && s.ShowCpuTemp) FillCpuTemp(snap);
+            if (s != null && s.ShowCpuFreq) FillCpuFreq(snap);
+            if (s != null && s.ShowCorePeak) FillCorePeak(snap);
 
             ulong used, total;
             if (Gpu.TrySample(out used, out total))
@@ -1129,6 +1177,66 @@ namespace PerfOverlay.Services
             catch (Exception) { }
         }
 
+        /// <summary>
+        /// CPU 有效频率：PDH 标称频率 × % Processor Performance。降频（功耗墙/温度墙）时
+        /// 性能比例会跌到 100% 以下，有效频率随之低于标称值。读不到时原因写进 Detail。
+        /// </summary>
+        private void FillCpuFreq(MetricsSnapshot snap)
+        {
+            if (_cpuFreq == null)
+            {
+                snap.CpuFreqDetail = "CPU 频率探针未就绪";
+                return;
+            }
+
+            double mhz, baseMhz, perfPct;
+            if (_cpuFreq.TrySample(out mhz, out baseMhz, out perfPct))
+            {
+                snap.CpuFreqOk = true;
+                snap.CpuFreqMhz = mhz;
+                snap.CpuFreqBaseMhz = baseMhz;
+                snap.CpuFreqPerfPct = perfPct;
+                snap.CpuFreqDetail = string.Format(
+                    "有效频率 {0:0.00} GHz = 标称 {1:0} MHz × 性能 {2:0.0}%{3}",
+                    mhz / 1000.0, baseMhz, perfPct,
+                    perfPct < 99 ? "（当前低于标称，正在降频）" : "");
+                return;
+            }
+
+            string st = _cpuFreq.Status;
+            snap.CpuFreqDetail = string.IsNullOrEmpty(st) ? "CPU 频率不可用" : "CPU 频率不可用：" + st;
+        }
+
+        /// <summary>
+        /// 单核峰值：逐逻辑处理器取差值里的最高占用率。整机平均 30% 时某一核可能已经 100%，
+        /// 这正是游戏主线程受限的典型现场。Detail 里带上核序号与平均值。
+        /// </summary>
+        private void FillCorePeak(MetricsSnapshot snap)
+        {
+            if (_coreLoad == null)
+            {
+                snap.CorePeakDetail = "单核探针未就绪";
+                return;
+            }
+
+            double max, total;
+            int idx, count;
+            if (_coreLoad.TrySample(out max, out idx, out total, out count))
+            {
+                snap.CorePeakOk = true;
+                snap.CorePeakPercent = max;
+                snap.CorePeakIndex = idx;
+                snap.CorePeakCount = count;
+                snap.CorePeakTotalPercent = total;
+                snap.CorePeakDetail = string.Format(
+                    "单核峰值 核{0} {1:0}%（{2} 逻辑核，平均 {3:0}%）",
+                    idx, max, count, total);
+                return;
+            }
+
+            snap.CorePeakDetail = "单核占用暂不可用（等待第一个采样周期）";
+        }
+
         public void Stop()
         {
             _stop = true;
@@ -1146,6 +1254,8 @@ namespace PerfOverlay.Services
             if (_nvml != null) { _nvml.Dispose(); _nvml = null; }
             if (_temp != null) { _temp.Dispose(); _temp = null; }
             if (_pawnTemp != null) { _pawnTemp.Dispose(); _pawnTemp = null; }
+            if (_cpuFreq != null) { _cpuFreq.Dispose(); _cpuFreq = null; }
+            if (_coreLoad != null) { _coreLoad.Dispose(); _coreLoad = null; }
         }
 
         /// <summary>

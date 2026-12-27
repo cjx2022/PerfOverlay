@@ -71,6 +71,12 @@ STRINGS = [
     ("GpuTemp",         "GPU 温度",                       "GPU temp"),
     ("GpuTempTip",      "走 WDDM 适配器性能数据，免驱动、免管理员，NVIDIA / AMD 通用",
                         "Uses WDDM adapter performance data — no driver, no admin rights, works on NVIDIA / AMD"),
+    ("CpuFreq",         "CPU 频率",                       "CPU freq"),
+    ("CpuFreqTip",      "有效频率 = 标称频率 × 性能比例；浮窗显示 GHz 两位小数（如 3.90），游戏里观察是否被降频（功耗墙 / 温度墙）。悬停浮窗数值可看标称频率与百分比",
+                        "Effective clock = base clock × performance ratio; the overlay shows GHz to two decimals (e.g. 3.90); watch for throttling in games (power/thermal limits). Hover the overlay value for base clock and ratio"),
+    ("CorePeak",        "单核峰值",                       "Core peak"),
+    ("CorePeakTip",     "最忙的那个逻辑核心的占用率（CTOP）。整机 CPU 不高但某一核接近 100% 时，游戏主线程就是瓶颈；悬停可看核序号与平均值",
+                        "Usage of the busiest logical core (CTOP). When total CPU is low but one core nears 100%, the game's main thread is the limit; hover for core index and average"),
 
     # ---------------- 外观 ----------------
     ("SecAppearance",   "外观",                          "Appearance"),
@@ -91,11 +97,9 @@ STRINGS = [
                         "Value turns red at CPU / GPU ≥ 80 °C or VRAM / RAM usage ≥ 90%; restores when it drops; invalid readings are never flagged."),
     ("ThresholdWhat",   "阈值提醒",                        "Threshold alerts"),
     ("ColorWhite",      "白",                            "White"),
-    ("ColorYellow",     "黄",                            "Yellow"),
-    ("ColorCyan",       "青",                            "Cyan"),
-    ("ColorGreen",      "绿",                            "Green"),
-    ("ColorOrange",     "橙",                            "Orange"),
-    ("ColorNearBlack",  "近黑",                          "Near black"),
+    ("ColorTheme",      "随主题",                        "Theme"),
+    ("ColorThemeTip",   "随面板主题：文字颜色自动跟随当前面板主题（炫彩为逐字渐变字），切主题自动跟着变；左边七档是晴空到炫彩 7 种主题的文字色（选了就锁定该主题色），白为默认不跟随",
+                        "Follow panel theme: overlay text follows the current panel theme (Aurora renders per-character gradient text) and updates when the theme changes; the seven swatches are the text colours of the seven themes from Sky to Aurora (picking one locks that colour), white stays the default and does not follow"),
     ("Outline",         "文字描边",                       "Text outline"),
     # 横/竖排：外观卡片里「文字描边」右侧那枚双段按钮的左右两半
     ("LayoutRow",       "横排",                          "Row"),
@@ -271,6 +275,8 @@ STRINGS = [
     ("TipGpuNA",        "GPU 利用率不可用",                 "GPU usage unavailable"),
     ("TipCpuTempNA",    "CPU 温度不可用",                  "CPU temp unavailable"),
     ("TipGpuTempNA",    "GPU 温度不可用",                  "GPU temp unavailable"),
+    ("TipCpuFreqNA",    "CPU 频率不可用",                  "CPU frequency unavailable"),
+    ("TipCorePeakNA",   "单核占用不可用",                  "Core load unavailable"),
 
     # ---------------- 启动失败 ----------------
     ("StartupFailed",   "性能浮窗启动失败：\n\n{0}\n\n详细日志：{1}", "PerfOverlay failed to start:\n\n{0}\n\nDetails in: {1}"),
@@ -301,6 +307,21 @@ STRINGS = [
 
     # ---------------- 语言按钮 ----------------
     ("LangSwitchTip",   "切换界面语言（当前：中文）",         "Switch UI language (current: English)"),
+
+    # ---------------- 面板主题（v1.2.5） ----------------
+    ("ThemeBtn",        "主题",                            "Theme"),
+    ("ThemeTip",        "设置面板主题：纯色 / 渐变配色，随浅色深色自动切换",
+                        "Panel theme: solid / gradient palettes that follow light and dark mode"),
+    ("ThemeTitle",      "面板主题",                         "Panel theme"),
+    ("ThemeSky",        "晴空",                            "Sky"),
+    ("ThemeMint",       "薄荷",                            "Mint"),
+    ("ThemeSakura",     "樱粉",                            "Sakura"),
+    ("ThemeSea",        "海盐",                            "Seasalt"),
+    ("ThemeDusk",       "暮紫",                            "Dusk"),
+    ("ThemeLatte",      "奶杏",                            "Latte"),
+    ("ThemeAurora",     "炫彩",                            "Aurora"),
+    ("ThemeHint",       "点击圆点切换面板主题，立即生效；点空白处或按 Esc 关闭",
+                        "Click a dot to switch the panel theme; applies instantly. Click outside or press Esc to close"),
 
     # ---------------- 采集健康度 / 帧数失败原因（服务层，显示在状态行与 tooltip） ----------------
     ("HealthMissing",   "缺少 PresentMon.exe（程序目录 tools 下）", "PresentMon.exe missing (tools folder next to the app)"),
