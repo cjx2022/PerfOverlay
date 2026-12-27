@@ -98,6 +98,7 @@
     <sys:String x:Key="L.VersionUpdates">版本与更新</sys:String>
     <sys:String x:Key="L.AboutBtn">版本与更新</sys:String>
     <sys:String x:Key="L.ResetDefaults">恢复默认</sys:String>
+    <sys:String x:Key="L.ResetDefaultsConfirm">确定把所有设置恢复为默认值吗？当前显示项、名称、位置、主题等设置都会被重置。</sys:String>
     <sys:String x:Key="L.Done">完成</sys:String>
     <sys:String x:Key="L.DoneTip">关闭面板（改动会自动保存）</sys:String>
     <sys:String x:Key="L.StNoPresentMon">缺少 PresentMon.exe（tools 目录）</sys:String>

@@ -3133,6 +3133,12 @@ namespace PerfOverlay
                 if (probeLoaded) _settings = null;
             }
 
+            // 「恢复默认」二次确认：取消不改配置，确认才恢复默认（不弹真模态框）
+            bool resetConfirmOk = w.ResetConfirmProbe();
+            if (!resetConfirmOk) fails++;
+            sb.AppendLine(string.Format("   恢复默认确认 = 取消保留 / 确认重置 => {0}",
+                resetConfirmOk ? "OK" : "FAIL"));
+
             sb.AppendLine(fails == 0 ? "SUMMARY: ALL PASS" : ("SUMMARY: FAIL " + fails));
             try
             {

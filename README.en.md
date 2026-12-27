@@ -101,6 +101,7 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 
 - **New themes**: Sky / Mint / Sakura / Seasalt / Dusk / Latte / Aurora (gradient); the panel and context menus follow the theme.
 - **Text colour**: white + the seven theme text colours + "Theme" follow mode; Aurora renders as per-character gradient text.
+- Reset now asks for confirmation before restoring defaults.
 
 ### v1.2.4 (vs v1.2.3.1)
 

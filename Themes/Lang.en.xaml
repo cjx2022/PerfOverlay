@@ -98,6 +98,7 @@
     <sys:String x:Key="L.VersionUpdates">Version &amp; updates</sys:String>
     <sys:String x:Key="L.AboutBtn">About</sys:String>
     <sys:String x:Key="L.ResetDefaults">Reset</sys:String>
+    <sys:String x:Key="L.ResetDefaultsConfirm">Reset all settings to defaults? Display items, custom names, position, themes and other settings will be reset.</sys:String>
     <sys:String x:Key="L.Done">Done</sys:String>
     <sys:String x:Key="L.DoneTip">Close panel (changes are saved automatically)</sys:String>
     <sys:String x:Key="L.StNoPresentMon">PresentMon.exe is missing (tools folder)</sys:String>

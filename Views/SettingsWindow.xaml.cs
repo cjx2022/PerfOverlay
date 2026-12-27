@@ -3389,12 +3389,49 @@ namespace PerfOverlay.Views
             }
         }
 
+        /// <summary>诊断注入点：默认弹确认框，探针可改成固定回答，避免模态框卡住自检。</summary>
+        internal Func<MessageBoxResult> ResetConfirmPrompt;
+
         private void OnResetDefaults(object sender, RoutedEventArgs e)
         {
+            // 恢复默认会清掉所有自定义设置，加一次二次确认；默认按钮是「否」，
+            // 误按回车不会直接把配置抹掉。
+            MessageBoxResult answer = ResetConfirmPrompt != null
+                ? ResetConfirmPrompt()
+                : MessageBox.Show(this, L10n.T("L.ResetDefaultsConfirm"), L10n.T("L.ResetDefaults"),
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+            if (answer != MessageBoxResult.Yes) return;
+
             var d = new AppSettings { FirstRunDone = true };
             Bind(d);
             var h = SettingsChanged;
             if (h != null) h(this, d.Clone());
+        }
+
+        /// <summary>诊断用：二次确认的「否 / 是」两条路径，不弹真窗口。</summary>
+        public bool ResetConfirmProbe()
+        {
+            var old = ResetConfirmPrompt;
+            var before = _s.Clone();
+            try
+            {
+                var custom = new AppSettings { FirstRunDone = true, PanelTheme = "Dusk" };
+                Bind(custom);
+                ResetConfirmPrompt = () => MessageBoxResult.No;
+                OnResetDefaults(null, null);
+                bool cancelKept = _s.PanelTheme == "Dusk";
+                ResetConfirmPrompt = () => MessageBoxResult.Yes;
+                OnResetDefaults(null, null);
+                bool confirmReset = _s.PanelTheme == "Sky";
+                string tip = L10n.T("L.ResetDefaultsConfirm");
+                bool tipOk = !string.IsNullOrEmpty(tip) && tip.IndexOf("L.ResetDefaultsConfirm", StringComparison.Ordinal) < 0;
+                return cancelKept && confirmReset && tipOk;
+            }
+            finally
+            {
+                ResetConfirmPrompt = old;
+                Bind(before);
+            }
         }
 
         private void OnAboutClick(object sender, RoutedEventArgs e)

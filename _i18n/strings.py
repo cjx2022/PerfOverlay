@@ -150,6 +150,8 @@ STRINGS = [
     ("VersionUpdates",  "版本与更新",                     "Version & updates"),
     ("AboutBtn",        "版本与更新",                     "About"),
     ("ResetDefaults",   "恢复默认",                       "Reset"),
+    ("ResetDefaultsConfirm", "确定把所有设置恢复为默认值吗？当前显示项、名称、位置、主题等设置都会被重置。",
+                             "Reset all settings to defaults? Display items, custom names, position, themes and other settings will be reset."),
     ("Done",            "完成",                          "Done"),
     ("DoneTip",         "关闭面板（改动会自动保存）",       "Close panel (changes are saved automatically)"),
 
