@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.5 MB &nbsp;|&nbsp; <b>版本</b> v1.2.5.2 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.5 MB &nbsp;|&nbsp; <b>版本</b> v1.2.6 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
@@ -79,7 +79,7 @@
 
 ## 下载与使用
 
-1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.5.2.exe`。
+1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.6.exe`。
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 
@@ -90,6 +90,15 @@
 **权限**　帧数依赖 ETW 的 DXGI 事件。拒绝提权时程序照常运行，CPU / 内存 / 显存可用，帧数与 1% Low 显示 `N/A`，不会伪造数据。账号已在本地 **Performance Log Users** 组的可免提权采集。
 
 ## 更新记录
+
+### v1.2.6（相对 v1.2.5.2）
+
+**新增**
+
+- **FPS 波动线**：浮窗文字下方新增一条与文字等宽的 FPS 走势线，显示最近约 5 分钟的高低变化；颜色与描边跟随文字（默认白线包黑边），随主题时自动改用极光渐变色。
+- 控制面板「显示项目」的 FPS 行新增波动线按钮（关闭灰色 / 打开蓝色），与「外观」里的「FPS 波动线」开关双向同步。
+
+![FPS 波动线](https://testingcf.jsdelivr.net/gh/cjx2022/PerfOverlay@v1.2.6/docs/sparkline-showcase.png)
 
 ### v1.2.5.2（相对 v1.2.5.1）
 

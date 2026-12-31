@@ -61,6 +61,9 @@ namespace PerfOverlay.Views
         private readonly System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement> _units =
             new System.Collections.Generic.Dictionary<string, System.Windows.FrameworkElement>();
         private bool _modulesReady;
+        // ---- v1.3.0.1：FPS 行里那枚小波动线按钮（开关浮窗下方那条 FPS 波动线）----
+        private System.Windows.Controls.Button _btnSpark;
+        private System.Windows.Shapes.Path _sparkGlyph;
         private System.Windows.Point _dragOrigin;      // 按下时的鼠标位置（MetricHost 坐标）
         private string _dragKey;
         private bool _dragArmed;
@@ -795,6 +798,25 @@ namespace PerfOverlay.Views
                 System.Windows.Controls.Grid.SetColumn(bubble, 1);
                 grid.Children.Add(bubble);
 
+                // FPS 行：名称和数值气泡之间那枚小波动线按钮 —— 跟屏幕切换段的显示器
+                // 图标同一套（22×22 图标按钮 + 主题前景色），点一下开关浮窗下方那条 FPS 线。
+                if (key == "fps")
+                {
+                    _sparkGlyph = SparkGlyph("TextSecondary", false);
+                    _btnSpark = new System.Windows.Controls.Button
+                    {
+                        Style = (Style)FindResource("SparkToggleButton"),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 2, 0),
+                        ToolTip = L10n.T("L.SparkButtonTip"),
+                        Content = _sparkGlyph
+                    };
+                    _btnSpark.Click += OnSparkToggleClick;
+                    System.Windows.Controls.Grid.SetColumn(_btnSpark, 0);
+                    grid.Children.Add(_btnSpark);
+                }
+
                 // 感叹号：气泡右侧、贴模块右端，与气泡之间留约 11 DIP。
                 // 它原来挤在「CPU 温度」文字右边，气泡一靠左就被压住了；
                 // 放到这里既不挡字，也不会被误读成属于右边那一列。
@@ -825,8 +847,10 @@ namespace PerfOverlay.Views
                     if (_dragging) return;
                     var src = e.OriginalSource as System.Windows.DependencyObject;
                     if (IsOnSwitchTrack(src)) return;
-                    // 感叹号是按钮：点它是「看原因 / 去修复」，不该顺手把这行拖起来。
+                    // 感叹号 / 小波动线按钮是按钮：点它是「看原因 / 去修复」「开/关波动线」，
+                    // 不该顺手把这行拖起来。
                     if (IsInside(src, BtnTempWarn)) return;
+                    if (_btnSpark != null && IsInside(src, _btnSpark)) return;
                     _dragKey = key;
                     _dragSource = src;
                     _dragCheckbox = FindAncestor<System.Windows.Controls.CheckBox>(src);
@@ -838,6 +862,31 @@ namespace PerfOverlay.Views
 
             // 不再用 DoDragDrop：那套是「拖影 + 松手才重排」，中间没有挤压反馈，
             // 而且必须等系统拖拽手势启动，手感很僵。现在走实时重排，见 OnMetricDragMove。
+
+            RefreshSparkButton();
+        }
+
+        /// <summary>诊断用：FPS 行那枚小波动线按钮（位置 / 亮灭 / 点击）。</summary>
+        public System.Windows.FrameworkElement SparkToggleButtonElement { get { return _btnSpark; } }
+        public bool SparkToggleOn { get { return _btnSpark != null && object.Equals(_btnSpark.Tag, "on"); } }
+        /// <summary>诊断用：外观卡片里那枚「波动线」开关此刻的状态。</summary>
+        public bool SparklineSwitchState { get { return ChkSparkline.IsChecked == true; } }
+        public string SparkToggleGlyphColor
+        {
+            get
+            {
+                var sb = _sparkGlyph == null ? null : _sparkGlyph.Stroke as SolidColorBrush;
+                return sb == null ? "" : sb.Color.ToString();
+            }
+        }
+        /// <summary>诊断用：小波动线按钮此刻的底色（ARGB）。</summary>
+        public string SparkToggleBgColor
+        {
+            get
+            {
+                var sb = _btnSpark == null ? null : _btnSpark.Background as SolidColorBrush;
+                return sb == null ? "" : sb.Color.ToString();
+            }
         }
 
         // ------------------------------------------------------------------
@@ -2271,6 +2320,8 @@ namespace PerfOverlay.Views
 
             SelectColor(_s.TextColor);
             ChkOutline.IsChecked = _s.ShowOutline;
+            ChkSparkline.IsChecked = _s.ShowSparkline;
+            RefreshSparkButton();
 
             _layoutColumn = _s.ColumnLayout;
             ApplyPanelTheme();
@@ -2543,6 +2594,7 @@ namespace PerfOverlay.Views
 
             _s.Opacity = SldOpacity.Value;
             _s.ShowOutline = ChkOutline.IsChecked == true;
+            _s.ShowSparkline = ChkSparkline.IsChecked == true;
             _s.ColumnLayout = _layoutColumn;
 
             var picked = CheckedColor();
@@ -2564,7 +2616,7 @@ namespace PerfOverlay.Views
             if (h != null) h(this, _s.Clone());
         }
 
-        private void OnAnyOptionChanged(object sender, RoutedEventArgs e) { Emit(); RefreshTempUi(); }
+        private void OnAnyOptionChanged(object sender, RoutedEventArgs e) { Emit(); RefreshTempUi(); RefreshSparkButton(); }
 
         private void OnColorChanged(object sender, RoutedEventArgs e) { Emit(); RefreshFollowChip(); }
 
@@ -3229,6 +3281,74 @@ namespace PerfOverlay.Views
             g.Children.Add(stand);
             g.Children.Add(foot);
             return g;
+        }
+
+        /// <summary>
+        /// 小波动线图标（16×12）：和浮窗文字下面那条线同一套语言 —— 折线 + 圆头接头。
+        /// 用 Path 而不是字符（📈 之类）画：精简系统会缺字形，WPF 回落字体后尺寸全变。
+        /// 描边颜色走资源引用，深浅主题切换时自动跟着变色。
+        /// </summary>
+        private static System.Windows.Shapes.Path SparkGlyph(string fgKey, bool on)
+        {
+            var pts = new[]
+            {
+                new System.Windows.Point(1.0, 8.5),
+                new System.Windows.Point(3.6, 8.5),
+                new System.Windows.Point(5.4, 3.6),
+                new System.Windows.Point(7.4, 10.2),
+                new System.Windows.Point(9.4, 5.2),
+                new System.Windows.Point(11.4, 7.4),
+                new System.Windows.Point(13.2, 2.6),
+                new System.Windows.Point(15.0, 5.6)
+            };
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
+            {
+                ctx.BeginFigure(pts[0], false, false);
+                for (int i = 1; i < pts.Length; i++) ctx.LineTo(pts[i], true, true);
+            }
+            geo.Freeze();
+
+            var p = new System.Windows.Shapes.Path
+            {
+                Data = geo,
+                StrokeThickness = on ? 1.7 : 1.4,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 16,
+                Height = 13,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            p.SetResourceReference(System.Windows.Shapes.Path.StrokeProperty, fgKey);
+            return p;
+        }
+
+        /// <summary>
+        /// 把小波动线按钮的亮/灭跟当前「波动线」开关对齐（开关在「外观」里，也可点它）。
+        /// 两种状态一眼分得开：未打开 = 灰底灰线（SegBg + TextSecondary），
+        /// 打开 = 蓝底蓝线（AccentSoft + AccentText）；两者都是主题资源引用，深浅主题自动跟随。
+        /// </summary>
+        private void RefreshSparkButton()
+        {
+            if (_btnSpark == null || _sparkGlyph == null) return;
+
+            bool on = ChkSparkline.IsChecked == true;
+            _sparkGlyph.SetResourceReference(System.Windows.Shapes.Path.StrokeProperty, on ? "AccentText" : "TextSecondary");
+            _sparkGlyph.StrokeThickness = on ? 1.8 : 1.5;
+            _btnSpark.Tag = on ? "on" : "off";
+            _btnSpark.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, on ? "AccentSoft" : "SegBg");
+        }
+
+        /// <summary>点 FPS 行的小波动线按钮：翻转「波动线」开关（走同一套保存/应用链路）。</summary>
+        private void OnSparkToggleClick(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            ChkSparkline.IsChecked = ChkSparkline.IsChecked != true;
+            RefreshSparkButton();
         }
 
         private void OnScreenPicked(object sender, RoutedEventArgs e)

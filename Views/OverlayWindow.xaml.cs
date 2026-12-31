@@ -21,6 +21,25 @@ namespace PerfOverlay.Views
         private AppSettings _settings = new AppSettings();
         private readonly Dictionary<string, GroupUi> _groups = new Dictionary<string, GroupUi>();
 
+        // ---- 波动线（v1.3.0）----
+        // 每个指标最近一段时间（固定 5 分钟）的采样历史，旧 → 新；NaN = 该次没读到（线断开）。
+        private readonly Dictionary<string, List<double>> _history = new Dictionary<string, List<double>>();
+        /// <summary>波动线横跨的时长：不管刷新间隔是 0.25s 还是 2s，线都覆盖最近 5 分钟。</summary>
+        private const int SparkWindowMs = 300000;
+        /// <summary>重建后回填最近读数会再走一遍 Set；那一次不算新样本，不能重复记历史。</summary>
+        private bool _skipHistory;
+        /// <summary>文字下方那一条 FPS 波动线（横跨整排文字宽度；隐藏时为空）。</summary>
+        private Sparkline _rowSpark;
+        /// <summary>
+        /// 波动线的固定纵轴上限（下沿恒为 0）。**不按窗口内数据回落**：
+        /// 自动量程会把 100→30 的暴跌和 140→135 的抖动画成同样高，暴跌看起来「没动」；
+        /// 固定后 30 就落在底部附近，跌多少一眼看得出来。上限只升不降，且会记住，
+        /// 免得 30 撑满 5 分钟后量程又自己缩回去。
+        /// </summary>
+        private double _sparkCeil;
+        /// <summary>纵轴上限档位（FPS）。按常见刷新率向上取整，超过最后一档就贴顶裁切。</summary>
+        private static readonly double[] SparkCeilSteps = { 30, 60, 75, 90, 120, 144, 165, 180, 200, 240, 300, 360, 480 };
+
         private bool _dragging;
         /// <summary>拖动起点：光标物理坐标（抓的是 GetCursorPos，不是 WPF 的 DIP 点）。</summary>
         private NativeMethods.POINT _dragCursor;
@@ -473,6 +492,7 @@ namespace PerfOverlay.Views
         private void BuildGroups()
         {
             RowsHost.Children.Clear();
+            SparkHost.Children.Clear();
             _groups.Clear();
 
             bool column = ColumnMode;
@@ -483,6 +503,20 @@ namespace PerfOverlay.Views
             // 分层窗口下 WPF 跨屏不换 DPI，折算只会把字号等比缩小，
             // 表现就是「用按钮切到屏 2 之后特别小」。
             double fs = ScaledFontSize();
+
+            // 波动线：整条线只画 FPS（横跨文字行整宽），竖排不显示（每项各占一行，
+            // 再在下面垫一条横贯的线会和文字块脱节）；关掉开关时整排折叠，不影响原有几何。
+            SparkHost.Orientation = Orientation.Horizontal;
+            SparkHost.Visibility = Visibility.Collapsed;
+            _rowSpark = null;
+            // 高度/间隙/线粗都按字号算，和三档字号一起缩放。
+            // v1.2.6：线高从 0.95 字高加到 1.55 字高，上间距从 0.10 收到 0.05（贴文字下沿）：
+            // 纵轴像素从 ~16 DIP 拉到 ~28 DIP，30↔140 的跌落才看得出「明显下坠」，
+            // 不然 5 分钟窗口下整条线像一条带毛边的平线。
+            double sparkH = Math.Round(fs * 1.55);
+            double sparkGap = Math.Round(fs * 0.05);
+            // v1.3.0.1：线粗减半（原来 fs*0.15 偏粗，隔着游戏画面看像根绳子）
+            double lineThick = Math.Max(0.8, fs * 0.075);
             // 标签与数值的间隙：0.34 偏松（"FPS   60" 中间能塞进两个字），先收到 0.22；
             // 换字体后字宽整体变大，0.22 仍显松，v1.1.0 再减半到 0.11。
             double labelGap = Math.Round(fs * 0.11);
@@ -605,6 +639,26 @@ namespace PerfOverlay.Views
                 colLabelW = lw;
             }
 
+            // 整行文字宽度（= 波动线的宽度）。波动线只有一条、画的是 FPS：
+            // 除了 FPS 项本身开着，还得横排、且开关打开，否则折叠不显示。
+            double rowTotalW = 0;
+            bool hasFps = false;
+            for (int i = 0; i < items.Count; i++)
+            {
+                double g = i == items.Count - 1 ? 0 : (column ? rowGap : groupGap);
+                rowTotalW += (items[i][0] == "clock"
+                    ? cellWs[i]
+                    : labelWs[i] + labelGap + cellWs[i]) + g;
+                if (items[i][0] == "fps") hasFps = true;
+            }
+            bool showSpark = _settings.ShowSparkline && !column && hasFps;
+            if (showSpark)
+            {
+                SparkHost.Visibility = Visibility.Visible;
+                _rowSpark = AddRowSparkline(rowTotalW, sparkH, sparkGap, lineThick, strokeW,
+                                            valueBrush, outlineBrush, grad);
+            }
+
             for (int i = 0; i < items.Count; i++)
             {
                 bool isLast = i == items.Count - 1;
@@ -626,7 +680,48 @@ namespace PerfOverlay.Views
             }
 
             // 重建会把文字刷回占位符；手上有最近一次读数就直接回填，避免换屏瞬间闪 N/A。
-            if (_lastSnap != null) UpdateMetrics(_lastSnap);
+            // 这一次只是回填：不能把同一份读数再记一遍历史，否则曲线会多一个重复点。
+            if (_lastSnap != null)
+            {
+                bool prevSkip = _skipHistory;
+                _skipHistory = true;
+                try { UpdateMetrics(_lastSnap); }
+                finally { _skipHistory = prevSkip; }
+            }
+        }
+
+        /// <summary>
+        /// 建文字下方那条 FPS 波动线并挂到 SparkHost。宽度 = 整行文字宽度，
+        /// 左沿右沿都和文字行对齐（「和浮窗一样大」的一排）。
+        /// 颜色：单色 / 主题色时直接用与数值同一支笔刷；极光渐变字时整条线铺同一组色标
+        /// （从左到右），线的颜色跟着文字走。
+        /// </summary>
+        private Sparkline AddRowSparkline(double w, double h, double topGap,
+                                          double thick, double strokeW,
+                                          Brush valueBrush, Brush outlineBrush, GradientStopCollection grad)
+        {
+            Brush stroke = valueBrush;
+            if (grad != null && grad.Count > 0)
+            {
+                var lgb = new LinearGradientBrush(grad, new Point(0, 0), new Point(1, 0));
+                lgb.Freeze();
+                stroke = lgb;
+            }
+
+            var sp = new Sparkline
+            {
+                Width = w,
+                Height = h,
+                Margin = new Thickness(0, topGap, 0, 0),
+                Stroke = stroke,
+                Outline = outlineBrush,
+                StrokeThickness = thick,
+                OutlineWidth = strokeW,
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false
+            };
+            SparkHost.Children.Add(sp);
+            return sp;
         }
 
         /// <summary>
@@ -748,7 +843,7 @@ namespace PerfOverlay.Views
             root.Children.Add(val);
             RowsHost.Children.Add(root);
 
-            _groups["time"] = new GroupUi { Root = root, Label = null, Value = val, BaseFill = valueBrush, Gradient = grad };
+            _groups["time"] = new GroupUi { Key = "time", Root = root, Label = null, Value = val, BaseFill = valueBrush, Gradient = grad };
         }
 
         private static double StrokeWidth(double fs)
@@ -859,7 +954,15 @@ namespace PerfOverlay.Views
             root.Children.Add(val);
             RowsHost.Children.Add(root);
 
-            _groups[key] = new GroupUi { Root = root, Label = lbl, Value = val, BaseFill = valueBrush, Gradient = grad };
+            _groups[key] = new GroupUi
+            {
+                Key = key,
+                Root = root,
+                Label = lbl,
+                Value = val,
+                BaseFill = valueBrush,
+                Gradient = grad
+            };
         }
 
         // ==================================================================
@@ -1038,6 +1141,9 @@ namespace PerfOverlay.Views
             GroupUi g;
             if (!_groups.TryGetValue(key, out g)) return;
 
+            // 每次刷新都是一次采样：先记历史（重建回填那次除外），再更新显示
+            RecordSample(key, text);
+
             // 三项都先判等再赋值。Opacity / ToolTip 原来是无条件写，
             // 每 0.5 秒就把所有依赖属性刷一遍 —— 值没变却白白触发属性变更通知。
             string show = string.IsNullOrEmpty(text) ? placeholder : text;
@@ -1057,6 +1163,10 @@ namespace PerfOverlay.Views
             GradientStopCollection wantGrad = hot ? null : g.Gradient;
             if (!ReferenceEquals(g.Value.GradientStops, wantGrad)) g.Value.GradientStops = wantGrad;
 
+            // 波动线画的是 FPS：只有 FPS 这一项会驱动它重画。
+            // 线的颜色在 BuildGroups 里已经跟文字色对齐（同一支笔刷 / 同一组色标）。
+            if (ReferenceEquals(key, "fps")) UpdateSparkline();
+
             // 显示值没变就不用管 tooltip（它同源，晚一拍更新无感）
             if (!changed) return;
             var curTip = g.Value.ToolTip as string;
@@ -1064,6 +1174,134 @@ namespace PerfOverlay.Views
             if (tipEmpty ? curTip == null : string.Equals(curTip, tooltip, StringComparison.Ordinal)) return;
             g.Value.ToolTip = tipEmpty ? null : tooltip;
         }
+
+        // ==================================================================
+        // 波动线：历史采样与量程
+        // ==================================================================
+
+        /// <summary>时间窗对应的槽位数：窗口固定 5 分钟，刷新越快槽位越多（150~1200）。</summary>
+        private int SparkSlots()
+        {
+            int ms = Math.Max(50, _settings.RefreshMs);
+            int n = SparkWindowMs / ms;
+            if (n < 12) n = 12;
+            // 上限要盖住最快刷新（250ms × 300s = 1200 格），否则窗口会被截短成几十秒/几分钟
+            if (n > 1200) n = 1200;
+            return n;
+        }
+
+        /// <summary>
+        /// 记一次采样。text 是这次显示出来的数值文本：取不到数（null / "--" / "N/A"）记 NaN，
+        /// 曲线在缺口处断开，不把「没读到」画成 0。
+        /// </summary>
+        private void RecordSample(string key, string text)
+        {
+            if (_skipHistory || key == "time") return;
+
+            List<double> list;
+            if (!_history.TryGetValue(key, out list))
+            {
+                list = new List<double>();
+                _history[key] = list;
+            }
+
+            double v = 0;
+            bool ok = !string.IsNullOrEmpty(text) && TryParseLeadingNumber(text, out v);
+            list.Add(ok ? v : double.NaN);
+
+            int slots = SparkSlots();
+            while (list.Count > slots) list.RemoveAt(0);
+        }
+
+        /// <summary>
+        /// 把 FPS 历史灌进整条波动线。**纵轴固定**：下沿 0，上沿取档位值且只升不降，
+        /// 留 3% 余量不让线顶在边框上；数值变小不会把量程缩回去，跌下去就是真跌下去。
+        /// </summary>
+        private void UpdateSparkline()
+        {
+            if (_rowSpark == null) return;
+
+            List<double> list;
+            if (!_history.TryGetValue("fps", out list) || list.Count == 0)
+            {
+                _rowSpark.Clear();
+                return;
+            }
+
+            double max = double.MinValue;
+            for (int i = 0; i < list.Count; i++)
+            {
+                double v = list[i];
+                if (double.IsNaN(v)) continue;
+                if (v > max) max = v;
+            }
+            if (max == double.MinValue) { _rowSpark.Clear(); return; }
+
+            double want = SparkCeilFor(max);
+            if (want > _sparkCeil) _sparkCeil = want;
+
+            _rowSpark.SetSeries(list, SparkSlots(), 0, _sparkCeil);
+        }
+
+        /// <summary>给 FPS 峰值挑一个纵轴上限档位（严格大于峰值的下一档，留 3% 余量）。</summary>
+        private static double SparkCeilFor(double maxValue)
+        {
+            double need = maxValue * 1.03;
+            for (int i = 0; i < SparkCeilSteps.Length; i++)
+            {
+                if (SparkCeilSteps[i] >= need) return SparkCeilSteps[i];
+            }
+            return SparkCeilSteps[SparkCeilSteps.Length - 1];
+        }
+
+        /// <summary>诊断用：波动线当前纵轴上限（固定后不随数据缩小）。</summary>
+        public double SparkScaleMaxForAudit { get { return _sparkCeil; } }
+
+        /// <summary>诊断用：波动线那一排此刻是否在显示（横排 + 开关开 + 有高度）。</summary>
+        public bool SparkVisibleForAudit
+        {
+            get { return SparkHost.Visibility == Visibility.Visible && SparkHost.ActualHeight > 0; }
+        }
+
+        /// <summary>诊断用：波动线整排宽度（DIP）。应与文字行等宽。</summary>
+        public double SparkRowWidthForAudit { get { return SparkHost.ActualWidth; } }
+
+        /// <summary>诊断用：文字行宽度（DIP）。</summary>
+        public double TextRowWidthForAudit { get { return RowsHost.ActualWidth; } }
+
+        /// <summary>诊断用：波动线整排高度（含上间距）。</summary>
+        public double SparkRowHeightForAudit { get { return SparkHost.ActualHeight; } }
+
+        /// <summary>诊断用：FPS 波动线当前线色（ARGB）；渐变线返回 "gradient"；没有线返回 ""。</summary>
+        public string SparkStrokeForAudit
+        {
+            get
+            {
+                if (_rowSpark == null) return "";
+                var sb = _rowSpark.Stroke as SolidColorBrush;
+                if (sb != null) return sb.Color.ToString();
+                var lg = _rowSpark.Stroke as LinearGradientBrush;
+                if (lg != null) return "gradient";
+                return "";
+            }
+        }
+
+        /// <summary>诊断用：FPS 波动线当前累计了几个历史采样点。</summary>
+        public int SparkPointsForAudit { get { return _rowSpark == null ? 0 : _rowSpark.PointCount; } }
+
+        /// <summary>诊断用：FPS 波动线当前描边色（ARGB）；没有描边返回 ""。</summary>
+        public string SparkOutlineForAudit
+        {
+            get
+            {
+                if (_rowSpark == null) return "";
+                var sb = _rowSpark.Outline as SolidColorBrush;
+                return sb == null ? "" : sb.Color.ToString();
+            }
+        }
+
+        /// <summary>诊断用：FPS 波动线线粗（DIP）。</summary>
+        public double SparkThicknessForAudit { get { return _rowSpark == null ? 0 : _rowSpark.StrokeThickness; } }
 
         // ==================================================================
         // 定位：贴主屏右上角
@@ -1730,6 +1968,7 @@ namespace PerfOverlay.Views
 
         private sealed class GroupUi
         {
+            public string Key;
             public StackPanel Root;
             public OutlineText Label;
             public OutlineText Value;

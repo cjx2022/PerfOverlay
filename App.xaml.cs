@@ -356,6 +356,17 @@ namespace PerfOverlay
                 return;
             }
 
+            // ---- 波动线诊断（v1.3.0）：离屏出图 + 数值断言（不抢焦点、不动鼠标）----
+            if (HasArg(e.Args, "--spark-shot"))
+            {
+                string dir = ArgValue(e.Args, "--spark-shot") ?? Path.Combine(Path.GetTempPath(), "perfoverlay-spark");
+                int code = 0;
+                try { code = Services.SparkProbe.Run(dir); }
+                catch (Exception ex) { LogError("SparkShot", ex); code = 2; }
+                Shutdown(code);
+                return;
+            }
+
             // ---- 主题配图/诊断（v1.2.5）：浅/深 × 七种面板主题 + 圆点小窗，离屏渲染各出一张 ----
             if (HasArg(e.Args, "--material-shot"))
             {
@@ -2652,6 +2663,78 @@ namespace PerfOverlay
             if (!warnOk) fails++;
             sb.AppendLine(warnLine);
 
+            // ---- v1.3.0.1：FPS 行名称和数值气泡之间那枚小波动线按钮 ----
+            //   1) 在 FPS 模块内、位于名称右侧与气泡左侧之间，不压任何一边；
+            //   2) 与气泡同一中线；
+            //   3) 点一下能把「波动线」开关翻过去，再点一下翻回来。
+            string sparkBtnLine;
+            bool sparkBtnOk = true;
+            {
+                var btn = w.SparkToggleButtonElement;
+                var label = w.MetricNameLabelFor("fps");
+                var bubble = w.MetricNameBoxFor("fps");
+                var mod = w.MetricModuleFor("fps");
+
+                bool exists = btn != null && label != null && bubble != null && mod != null;
+                if (!exists)
+                {
+                    sparkBtnOk = false;
+                    sparkBtnLine = "   FPS波动线按钮 = 缺失 => FAIL";
+                }
+                else
+                {
+                    var btnT = btn.TransformToAncestor(w).Transform(new System.Windows.Point(0, 0));
+                    var lblT = label.TransformToAncestor(w).Transform(new System.Windows.Point(0, 0));
+                    var bubT = bubble.TransformToAncestor(w).Transform(new System.Windows.Point(0, 0));
+                    double btnL = btnT.X, btnR = btnT.X + btn.ActualWidth;
+                    double btnCy = btnT.Y + btn.ActualHeight / 2.0;
+                    // 名称的 TextBlock 在模板里是 Stretch 的（右沿贴着列尾），量「字实际占到哪」
+                    // 只能用它测出来的自然宽度 DesiredSize，不能读 ActualWidth。
+                    double chkR = lblT.X + label.DesiredSize.Width;
+                    double bubL = bubT.X, bubCy = bubT.Y + bubble.ActualHeight / 2.0;
+
+                    bool afterLabel = btnL >= chkR - 0.5;
+                    bool beforeBubble = btnR <= bubL + 0.5;
+                    bool sameMid = Math.Abs(btnCy - bubCy) <= 1.5;
+                    bool sizeOk = Math.Abs(btn.ActualWidth - 22) <= 0.5 && Math.Abs(btn.ActualHeight - 22) <= 0.5;
+
+                    bool on0 = w.SparkToggleOn;
+                    string onGlyph = w.SparkToggleGlyphColor, onBg = w.SparkToggleBgColor;
+                    btn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    w.UpdateLayout();
+                    bool flipped = w.SparkToggleOn != on0 && w.SparklineSwitchState != on0;
+                    string offGlyph = w.SparkToggleGlyphColor, offBg = w.SparkToggleBgColor;
+                    btn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    w.UpdateLayout();
+                    bool restored = w.SparkToggleOn == on0 && w.SparklineSwitchState == on0;
+
+                    // 颜色语义：打开 = 蓝（AccentText 线 + AccentSoft 底），未打开 = 灰（TextSecondary 线 + SegBg 底）
+                    string ResColor(string key)
+                    {
+                        var b = System.Windows.Application.Current.TryFindResource(key) as System.Windows.Media.SolidColorBrush;
+                        return b == null ? "?" : b.Color.ToString();
+                    }
+                    string blueLine = ResColor("AccentText"), blueBg = ResColor("AccentSoft");
+                    string grayLine = ResColor("TextSecondary"), grayBg = ResColor("SegBg");
+                    bool colorOk = onGlyph == blueLine && onBg == blueBg
+                                && offGlyph == grayLine && offBg == grayBg;
+
+                    sparkBtnOk = afterLabel && beforeBubble && sameMid && sizeOk && flipped && restored && colorOk;
+                    sparkBtnLine = string.Format(
+                        "   FPS波动线按钮 = 名称右沿 {0:0.0} → 按钮 {1:0.0}..{2:0.0} → 气泡左沿 {3:0.0}"
+                        + " / 不压名称 {4} / 不压气泡 {5} / 同中线 {6} / 22×22 {7} / 点击翻转 {8} / 再点还原 {9}"
+                        + " / 开=蓝（线 {10} 底 {11}，期望 {12}/{13}） 关=灰（线 {14} 底 {15}，期望 {16}/{17}） => {18}",
+                        chkR, btnL, btnR, bubL,
+                        afterLabel ? "OK" : "FAIL", beforeBubble ? "OK" : "FAIL",
+                        sameMid ? "OK" : "FAIL", sizeOk ? "OK" : "FAIL",
+                        flipped ? "OK" : "FAIL", restored ? "OK" : "FAIL",
+                        onGlyph, onBg, blueLine, blueBg, offGlyph, offBg, grayLine, grayBg,
+                        sparkBtnOk ? "OK" : "FAIL");
+                }
+            }
+            if (!sparkBtnOk) fails++;
+            sb.AppendLine(sparkBtnLine);
+
             // ---- 未授权态：帧数采集卡里会多出一个「以管理员身份启动」 ----
             // 这张卡现在填满整列，按钮出现后内容变高；一旦没人量，它会悄悄把卡撑破
             // 或者压到底栏上。这里临时点亮再复原，量三件事：按钮在卡内、卡底到顶栏
@@ -3221,6 +3304,7 @@ namespace PerfOverlay
             string[] diag =
             {
                 "--selftest", "--measure", "--measure-settings", "--material-shot", "--screen-audit", "--shot", "--live-shot",
+                "--spark-shot",
                 "--readme-shot", "--menu-shot", "--window-audit", "--theme-probe", "--align",
                 "--tray-menu", "--tray-icon-test", "--hotkey-test", "--latency-test",
                 "--temp-probe", "--gpu-probe", "--lhm-probe", "--pm-cols", "--replay",
@@ -4766,6 +4850,7 @@ namespace PerfOverlay
                 || HasArg(args, "--tray-icon-test")
                 || HasArg(args, "--hotkey-test")
                 || HasArg(args, "--shot")
+                || HasArg(args, "--spark-shot")
                 || HasArg(args, "--live-shot")
                 || HasArg(args, "--confirm-shot")
                 || HasArg(args, "--readme-shot")

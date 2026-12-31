@@ -64,6 +64,9 @@
     <sys:String x:Key="L.ColorTheme">Theme</sys:String>
     <sys:String x:Key="L.ColorThemeTip">Follow panel theme: overlay text follows the current panel theme (Aurora renders per-character gradient text) and updates when the theme changes; the seven swatches are the text colours of the seven themes from Sky to Aurora (picking one locks that colour), white stays the default and does not follow</sys:String>
     <sys:String x:Key="L.Outline">Text outline</sys:String>
+    <sys:String x:Key="L.Sparkline">FPS sparkline</sys:String>
+    <sys:String x:Key="L.SparklineTip">Draw an FPS sparkline under the overlay text, as wide as the text, showing roughly the last 5 minutes, coloured and outlined like the text (row layout only)</sys:String>
+    <sys:String x:Key="L.SparkButtonTip">Sparkline: draw an FPS history line under the text, as wide as the text (about the last 5 minutes, row layout only); click to toggle</sys:String>
     <sys:String x:Key="L.LayoutRow">Row</sys:String>
     <sys:String x:Key="L.LayoutCol">Col</sys:String>
     <sys:String x:Key="L.LayoutTip">Overlay layout: Row = all metrics on one line; Col = one metric per line</sys:String>

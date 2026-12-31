@@ -56,8 +56,8 @@ namespace PerfOverlay.Services
         /// </summary>
         [DataMember(Name = "ShowDisplayLatency", Order = 29)] public bool ShowFrameTime = false;
 
-        /// <summary>配置结构版本。1 = CT/GT 已拆分。新对象直接是 1，旧文件读出来是 0。</summary>
-        [DataMember(Order = 27)] public int SchemaVersion = 1;
+        /// <summary>配置结构版本。1 = CT/GT 已拆分；2 = 新增波动线（老配置升级默认开启）。</summary>
+        [DataMember(Order = 27)] public int SchemaVersion = 2;
 
         // ---- 外观 ----
         /// <summary>
@@ -118,6 +118,13 @@ namespace PerfOverlay.Services
         [DataMember(Order = 19)] public string TextColor = "#FFFFFF";
         /// <summary>是否给文字加描边（关掉后只剩纯色文字）。</summary>
         [DataMember(Order = 20)] public bool ShowOutline = true;
+
+        /// <summary>
+        /// 波动线：在文字下方画一条与文字等宽的 FPS 曲线（整条只画 FPS），
+        /// 显示最近约 5 分钟的走势。颜色与数值文字一致，描边口径同文字（默认白线包黑边）。
+        /// 新对象默认开；老配置由 Migrate 的 SchemaVersion&lt;2 分支补开。
+        /// </summary>
+        [DataMember(Order = 54)] public bool ShowSparkline = true;
 
         /// <summary>
         /// 显示 / 隐藏浮窗的全局热键，形如 "Ctrl+Alt+P"。空串 = 不设。
@@ -345,6 +352,15 @@ namespace PerfOverlay.Services
                 s.ShowCpuTemp = s.ShowTemp;
                 s.ShowGpuTemp = s.ShowTemp;
                 s.SchemaVersion = 1;
+            }
+
+            if (s.SchemaVersion < 2)
+            {
+                // 1.3.0 起有波动线。旧配置里没有这个字段，反序列化出来是 false，
+                // 但它是外观增强的默认项（和描边一样默认开），这里补成 true 并落版本号；
+                // 之后用户手动关掉就会以 false 存盘（版本已是 2），不会再被强行打开。
+                s.ShowSparkline = true;
+                s.SchemaVersion = 2;
             }
 
             // 0.9.6 起有主题了。老配置里没有这个字段，反序列化得到 null，

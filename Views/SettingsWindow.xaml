@@ -91,6 +91,33 @@
         </Setter>
     </Style>
 
+    <!-- v1.3.0.1：FPS 行小波动线按钮。骨架与 ScreenSegButton 同款（22×22、圆角 5、图标居中），
+         区别是悬停只做轻微透明，不换底 —— 底色由代码按「开/关」直接挂主题资源
+         （开 = AccentSoft 蓝底，关 = SegBg 灰底），悬停若改刷子会和状态色打架。 -->
+    <Style x:Key="SparkToggleButton" TargetType="Button">
+        <Setter Property="Width" Value="22" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.8" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- 颜色色块：选了就套一圈强调色，白块在浅底上也靠这圈边看得见 -->
         <Style x:Key="Swatch" TargetType="RadioButton">
             <Setter Property="Background" Value="Transparent" />
@@ -536,10 +563,18 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <CheckBox x:Name="ChkOutline" Style="{StaticResource Switch}"
-                                      VerticalAlignment="Center"
-                                      Content="{DynamicResource L.Outline}"
-                                      Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <CheckBox x:Name="ChkOutline" Style="{StaticResource Switch}"
+                                          VerticalAlignment="Center"
+                                          Content="{DynamicResource L.Outline}"
+                                          Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                                <!-- 波动线：与描边同属文字外观，放同一行，免得外观卡片再多长一行 -->
+                                <CheckBox x:Name="ChkSparkline" Style="{StaticResource Switch}"
+                                          Margin="10,0,0,0" VerticalAlignment="Center"
+                                          Content="{DynamicResource L.Sparkline}"
+                                          ToolTip="{DynamicResource L.SparklineTip}"
+                                          Checked="OnAnyOptionChanged" Unchecked="OnAnyOptionChanged" />
+                            </StackPanel>
                             <Button x:Name="BtnLayout" Grid.Column="1" Style="{StaticResource GhostButton}"
                                     Padding="7,5" Margin="8,0,0,0" MinWidth="82"
                                     VerticalAlignment="Center" Click="OnLayoutClick"

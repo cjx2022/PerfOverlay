@@ -121,6 +121,14 @@ namespace PerfOverlay.Services
             w.UpdateLayout();
             Settle(320);
 
+            // 波动线要攒一段历史才画得出来：只填一次读数时线是空的（窗口底部会空一条），
+            // 这里先灌满 5 分钟窗口（默认 0.5s 一格 = 600 点，≈ 最近 300 秒），再压上最终示例读数。
+            for (int i = 0; i < 600; i++)
+            {
+                w.UpdateMetrics(OverlayWaveSnapshot(i));
+                w.UpdateLayout();
+            }
+
             // 用真实观感的示例数值，比一排 N/A 更能说明这是什么东西
             w.UpdateMetrics(SampleSnapshot());
 
@@ -128,6 +136,47 @@ namespace PerfOverlay.Services
             var bmp = Snap(w.Content as Visual);
             w.Close();
             return bmp;
+        }
+
+        /// <summary>
+        /// 配图用的历史波形：以 <see cref="SampleSnapshot"/> 的值为中心叠几组不同相位的正弦，
+        /// 让每个指标的波动线都有可见起伏。确定性 —— 每次出图完全一致。
+        /// </summary>
+        private static MetricsSnapshot OverlayWaveSnapshot(int i)
+        {
+            double t = i;
+            double fps = 144 + 6.0 * Math.Sin(t * 0.55) + 3.0 * Math.Sin(t * 1.7 + 0.6);
+            double low = 118 + 8.0 * Math.Sin(t * 0.61 + 0.9) + 4.0 * Math.Sin(t * 2.2);
+            double ft = 6.9 + 1.2 * Math.Sin(t * 0.8 + 0.3);
+            double cpu = 23 + 9.0 * Math.Sin(t * 0.42) + 4.0 * Math.Sin(t * 1.45 + 1.2);
+            double mem = 61 + 2.2 * Math.Sin(t * 0.35 + 0.4) + 1.0 * Math.Sin(t * 1.1);
+            double vram = 42 + 4.0 * Math.Sin(t * 0.5 + 0.3);
+            double gpu = 87 + 5.0 * Math.Sin(t * 0.47 + 0.8);
+            double ct = 62 + 3.0 * Math.Sin(t * 0.3);
+            double gt = 71 + 4.0 * Math.Sin(t * 0.33 + 1.0);
+            double cf = 3.949 + 0.18 * Math.Sin(t * 0.6 + 0.5);
+            double top = 87 + 4.0 * Math.Sin(t * 0.5 + 0.2);
+
+            const ulong memTotal = 16UL << 30;
+            const ulong vramBudget = 8UL << 30;
+            return new MetricsSnapshot
+            {
+                CpuOk = true, CpuPercent = cpu,
+                MemoryPercent = mem,
+                MemoryUsed = (ulong)(memTotal * mem / 100.0), MemoryTotal = memTotal,
+                FpsOk = true, Fps = fps, LowFps = low, TargetProcess = "game",
+                VramOk = true, VramPercent = vram,
+                VramUsed = (ulong)(vramBudget * vram / 100.0), VramBudget = vramBudget,
+                GpuOk = true, GpuPercent = gpu,
+                TempCpuOk = true, TempCpuC = ct,
+                TempGpuOk = true, TempGpuC = gt,
+                CpuFreqOk = true, CpuFreqMhz = cf * 1000.0, CpuFreqBaseMhz = 3501,
+                CpuFreqPerfPct = cf / 3.501 * 100.0,
+                CorePeakOk = true, CorePeakPercent = top, CorePeakIndex = 3,
+                CorePeakTotalPercent = 42, CorePeakCount = 12,
+                FrameTimeOk = true, FrameTimeMs = ft, FrameTimeP95Ms = ft * 1.35, FrameTimeSamples = 144,
+                ClockText = "21:47"
+            };
         }
 
         /// <summary>配图 / 探针共用的示例读数（离屏构造，不依赖真机）。</summary>

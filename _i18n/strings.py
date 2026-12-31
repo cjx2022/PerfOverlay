@@ -101,6 +101,11 @@ STRINGS = [
     ("ColorThemeTip",   "随面板主题：文字颜色自动跟随当前面板主题（炫彩为逐字渐变字），切主题自动跟着变；左边七档是晴空到炫彩 7 种主题的文字色（选了就锁定该主题色），白为默认不跟随",
                         "Follow panel theme: overlay text follows the current panel theme (Aurora renders per-character gradient text) and updates when the theme changes; the seven swatches are the text colours of the seven themes from Sky to Aurora (picking one locks that colour), white stays the default and does not follow"),
     ("Outline",         "文字描边",                       "Text outline"),
+    ("Sparkline",       "FPS 波动线",                     "FPS sparkline"),
+    ("SparklineTip",    "在浮窗文字下方画一条和文字等宽的 FPS 波动线，显示最近约 5 分钟的走势，颜色与描边跟随文字（仅横排显示）",
+                        "Draw an FPS sparkline under the overlay text, as wide as the text, showing roughly the last 5 minutes, coloured and outlined like the text (row layout only)"),
+    ("SparkButtonTip",  "波动线：在文字下方画一条和文字等宽的 FPS 走势线（最近约 5 分钟，仅横排显示）；点一下开 / 关",
+                        "Sparkline: draw an FPS history line under the text, as wide as the text (about the last 5 minutes, row layout only); click to toggle"),
     # 横/竖排：外观卡片里「文字描边」右侧那枚双段按钮的左右两半
     ("LayoutRow",       "横排",                          "Row"),
     ("LayoutCol",       "竖排",                          "Col"),

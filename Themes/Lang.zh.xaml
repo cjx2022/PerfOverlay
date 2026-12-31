@@ -64,6 +64,9 @@
     <sys:String x:Key="L.ColorTheme">随主题</sys:String>
     <sys:String x:Key="L.ColorThemeTip">随面板主题：文字颜色自动跟随当前面板主题（炫彩为逐字渐变字），切主题自动跟着变；左边七档是晴空到炫彩 7 种主题的文字色（选了就锁定该主题色），白为默认不跟随</sys:String>
     <sys:String x:Key="L.Outline">文字描边</sys:String>
+    <sys:String x:Key="L.Sparkline">FPS 波动线</sys:String>
+    <sys:String x:Key="L.SparklineTip">在浮窗文字下方画一条和文字等宽的 FPS 波动线，显示最近约 5 分钟的走势，颜色与描边跟随文字（仅横排显示）</sys:String>
+    <sys:String x:Key="L.SparkButtonTip">波动线：在文字下方画一条和文字等宽的 FPS 走势线（最近约 5 分钟，仅横排显示）；点一下开 / 关</sys:String>
     <sys:String x:Key="L.LayoutRow">横排</sys:String>
     <sys:String x:Key="L.LayoutCol">竖排</sys:String>
     <sys:String x:Key="L.LayoutTip">浮窗布局：横排 = 所有指标挤在一行；竖排 = 每项各占一行</sys:String>

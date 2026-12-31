@@ -13,10 +13,15 @@
         UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Ideal">
 
-    <!-- 纯文字叠加：无背景、无边框，只有一行白字（带黑色描边）。
+    <!-- 纯文字叠加：无背景、无边框，只有一行白字（带黑色描边），
+         下面可再加一条与文字行等宽的 FPS 波动线（整条线只画 FPS，可关）。
          宽度由子元素的固定宽度决定，窗口随内容自适应，不用手算。 -->
-    <StackPanel x:Name="RowsHost" Orientation="Horizontal" VerticalAlignment="Center"
-                Margin="2,0,2,0" />
+    <StackPanel x:Name="RootHost" VerticalAlignment="Center">
+        <StackPanel x:Name="RowsHost" Orientation="Horizontal" VerticalAlignment="Center"
+                    Margin="2,0,2,0" />
+        <StackPanel x:Name="SparkHost" Orientation="Horizontal" VerticalAlignment="Center"
+                    Margin="2,0,2,0" Visibility="Collapsed" />
+    </StackPanel>
 
     <Window.ContextMenu>
         <!-- 不再用系统默认灰底菜单，走 Themes/Styles.xaml 里的白蓝皮肤 -->
