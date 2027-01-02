@@ -225,7 +225,8 @@ namespace PerfOverlay.Services
                 }
 
                 // 低位再拖过整整一个窗口（650 次 @0.5s > 300s）：高位样本全被挤掉，
-                // 自动量程这时会把 30 撑满整高（看起来又「没动」）；固定量程必须仍贴底。
+                // 窗口里只剩 31 帧。量程这时才该回落到低位档（旧峰值已经不在图上了）；
+                // 在此之前（高位还在窗口里）上沿不缩 —— 上面那条断言守的就是这个。
                 for (int i = 0; i < 650; i++)
                 {
                     w.UpdateMetrics(DropSampleAt(600 + i, 31));
@@ -239,12 +240,60 @@ namespace PerfOverlay.Services
                     int bandTop2 = Math.Max(0, (int)Math.Floor(shot2.Height - w.SparkRowHeightForAudit * Scale) - 2);
                     double yStill = LineCenterY(shot2, bandTop2, 0.04, 0.96);
                     // 用「距底占整段 band 的比例」判，不写死像素：线高改过多次，像素阈值每次都失准。
-                    // 165 档下 31 → 距底约 19%（贴底）；若量程被拉回，31 撑满整高会回到中线（≈50%）。
+                    // 高位滚出窗口后上限 → 60 档，31 帧应落在这段的中部（≈52%）；
+                    // 若仍死守 165 档则贴底（≈19%）。
                     double rel = (shot2.Height - yStill) / Math.Max(1.0, shot2.Height - bandTop2);
-                    Check(sb, ref fails, "持续低位 5 分钟后线仍贴底（量程不缩回）",
-                        ceilAfter == ceilHigh && rel <= 0.36,
-                        string.Format("上限={0:0}  整条中线 y={1:0.0}  距底占比={2:0.0}%（被拉回时≈50%）  2× 位图高={3}",
+                    Check(sb, ref fails, "旧高位滚出窗口后量程回落到低位档（不永久顶死）",
+                        ceilAfter == 60 && rel >= 0.35 && rel <= 0.70,
+                        string.Format("上限={0:0}  整条中线 y={1:0.0}  距底占比={2:0.0}%（165 档时≈19%，60 档≈52%）  2× 位图高={3}",
                             ceilAfter, yStill, rel * 100.0, shot2.Height));
+                }
+                }
+                finally { w.Close(); }
+            }
+
+            // ------------------------------------------------------------------
+            // G2. 毛刺不顶量程：160 一线 → 中间夹一帧 527 的误报 → 再掉到 30
+            //   旧逻辑里这一帧会把上限顶到最高档 480，之后 160→30 只剩 27% 高度，
+            //   看起来「没怎么动」。现在峰值取窗口内第三高，一帧毛刺不参与。
+            // ------------------------------------------------------------------
+            {
+                var w = Open(BaseSettings());
+                try
+                {
+                for (int i = 0; i < 80; i++)
+                {
+                    w.UpdateMetrics(DropSampleAt(i, 160 + (i % 5) - 2));   // 158~162，三高 ≈ 162 → 180 档
+                }
+                double ceilBase = w.SparkScaleMaxForAudit;
+                w.UpdateMetrics(DropSampleAt(80, 527.1));                   // 单帧毛刺（真实日志 15:48:03 的形状）
+                double ceilSpike = w.SparkScaleMaxForAudit;
+                for (int i = 0; i < 20; i++)
+                {
+                    w.UpdateMetrics(DropSampleAt(81 + i, 30 + (i % 3)));
+                }
+                w.UpdateLayout();
+                double ceilLow = w.SparkScaleMaxForAudit;
+                Check(sb, ref fails, "单帧毛刺不顶量程：160 一线夹一帧 527，上限仍是 180 档",
+                    ceilBase == 180 && ceilSpike == 180 && ceilLow == 180,
+                    string.Format("基准上限={0:0}  夹毛刺后={1:0}  掉到 30 后={2:0}  窗口峰值={3:0.0}",
+                        ceilBase, ceilSpike, ceilLow, w.SparkPeakForAudit));
+
+                var shot = Snap(w);
+                if (shot != null)
+                {
+                    cards.Add(new Card { Name = "160→30 夹一帧 527 毛刺：量程仍 180，落差七成", Shot = shot, Bg = DarkBg });
+                    shot.Save(Path.Combine(outDir, "spark-spike.png"), ImageFormat.Png);
+
+                    int bandTop = Math.Max(0, (int)Math.Floor(shot.Height - w.SparkRowHeightForAudit * Scale) - 2);
+                    // 101 个点靠右排（槽位 600）：高位占 0.833..0.965，低位占 0.968..0.998
+                    double yHigh = LineCenterY(shot, bandTop, 0.85, 0.945);
+                    double yLow = LineCenterY(shot, bandTop, 0.975, 0.997);
+                    double bandH = w.SparkRowHeightForAudit * Scale;      // 2× 像素
+                    Check(sb, ref fails, "160→30 落差够大（≥55% 线高，180 档理论 ≈72%）",
+                        yHigh > 0 && yLow > 0 && (yLow - yHigh) >= 0.55 * bandH,
+                        string.Format("高位 y={0:0.0}  低位 y={1:0.0}  落差={2:0.0} px / 线高 {3:0.0} px（{4:0}%）",
+                            yHigh, yLow, yLow - yHigh, bandH, bandH > 0 ? (yLow - yHigh) / bandH * 100.0 : 0));
                 }
                 }
                 finally { w.Close(); }

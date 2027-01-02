@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.5 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.6 &nbsp;|&nbsp; <b>License</b> MIT
+  <b>Built with</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>Platform</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>Size</b> 1.5 MB single file &nbsp;|&nbsp; <b>Version</b> v1.2.6.1 &nbsp;|&nbsp; <b>License</b> MIT
 </p>
 
 ---
@@ -79,7 +79,7 @@ Only **FPS** and **1% Low** are on at first launch — the default is one short 
 
 ## Download and usage
 
-1. Grab `PerfOverlay-1.2.6.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
+1. Grab `PerfOverlay-1.2.6.1.exe` from [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest).
 2. Run it. First launch asks for administrator once (needed for frame capture).
 3. The overlay appears in the top-right corner. Double-click it, or click the tray icon, to open the control panel.
 
@@ -90,6 +90,12 @@ Settings live in `%APPDATA%\PerfOverlay\settings.json`; the capture binaries are
 **Permissions**　Frame capture relies on ETW DXGI events. If elevation is declined the app still runs: CPU / memory / VRAM work, FPS and 1% Low show `N/A`, and nothing is faked. Accounts already in the local **Performance Log Users** group can capture without elevation.
 
 ## Changelog
+
+### v1.2.6.1 (vs v1.2.6)
+
+**Fixes**
+
+- The FPS sparkline ceiling is no longer permanently raised by a single outlier reading (such as a launcher spiking to 500+ fps), which used to flatten a 160→30 drop: isolated spikes are excluded from the scale, and the ceiling drops back to the matching step once the old peak scrolls out of the 5-minute window.
 
 ### v1.2.6 (vs v1.2.5.2)
 

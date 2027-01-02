@@ -31,12 +31,17 @@ namespace PerfOverlay.Views
         /// <summary>文字下方那一条 FPS 波动线（横跨整排文字宽度；隐藏时为空）。</summary>
         private Sparkline _rowSpark;
         /// <summary>
-        /// 波动线的固定纵轴上限（下沿恒为 0）。**不按窗口内数据回落**：
-        /// 自动量程会把 100→30 的暴跌和 140→135 的抖动画成同样高，暴跌看起来「没动」；
-        /// 固定后 30 就落在底部附近，跌多少一眼看得出来。上限只升不降，且会记住，
-        /// 免得 30 撑满 5 分钟后量程又自己缩回去。
+        /// 波动线的纵轴上限（下沿恒为 0，上沿取 <see cref="SparkCeilSteps"/> 档位）。
+        /// 自动量程会把 100→30 的暴跌和 140→135 的抖动画成同样高，所以量程按「窗口内峰值」定：
+        /// 高位还在图上时上沿不缩 —— 160→30 的落差就是 (160-30)/180 ≈ 七成高。
+        /// 峰值取窗口内**第三高**的有效样本：一帧毛刺（比如某次误报的 527fps）不顶量程，
+        /// 持续的高帧率有成片样本在峰值附近，照常抬上去。
+        /// 旧峰值滚出 5 分钟窗口、且窗口峰值跌到上限八成以下时，档位才回落，
+        /// 免得一次瞬时高帧率把之后整个会话的曲线都压扁。
         /// </summary>
         private double _sparkCeil;
+        /// <summary>本次算上限用的窗口峰值（第三高有效样本）；诊断用。</summary>
+        private double _sparkPeak;
         /// <summary>纵轴上限档位（FPS）。按常见刷新率向上取整，超过最后一档就贴顶裁切。</summary>
         private static readonly double[] SparkCeilSteps = { 30, 60, 75, 90, 120, 144, 165, 180, 200, 240, 300, 360, 480 };
 
@@ -1214,8 +1219,9 @@ namespace PerfOverlay.Views
         }
 
         /// <summary>
-        /// 把 FPS 历史灌进整条波动线。**纵轴固定**：下沿 0，上沿取档位值且只升不降，
-        /// 留 3% 余量不让线顶在边框上；数值变小不会把量程缩回去，跌下去就是真跌下去。
+        /// 把 FPS 历史灌进整条波动线。**纵轴固定**：下沿 0，上沿取档位值；
+        /// 峰值取窗口内第三高（去掉 1~2 帧毛刺），所以一次误报不会把量程永久顶到最高档。
+        /// 高位还留在窗口里时上沿不降（跌下去就是真跌下去）；旧峰值滚出窗口后档位才回落。
         /// </summary>
         private void UpdateSparkline()
         {
@@ -1228,19 +1234,44 @@ namespace PerfOverlay.Views
                 return;
             }
 
-            double max = double.MinValue;
+            double peak = SparkPeakForCeiling(list);
+            if (double.IsNaN(peak)) { _rowSpark.Clear(); return; }
+            _sparkPeak = peak;
+
+            double want = SparkCeilFor(peak);
+            if (want > _sparkCeil)
+            {
+                _sparkCeil = want;                        // 升：立即
+            }
+            else if (want < _sparkCeil && peak * 1.25 <= _sparkCeil)
+            {
+                _sparkCeil = want;                        // 降：窗口峰值已明显低于上限（旧峰值滚出去了）
+            }
+
+            _rowSpark.SetSeries(list, SparkSlots(), 0, _sparkCeil);
+        }
+
+        /// <summary>
+        /// 挑用来定纵轴上限的「峰值」：窗口内**第三高**的有效样本（不足 3 个取最高的）。
+        /// 为什么不是最高值：5 分钟窗口里夹一帧误报（如 527fps）就会把上限顶到 480 档，
+        /// 之后 160→30 只剩不到三成高度，看着像「没动」。真正持续的高帧率有成片样本
+        /// 在峰值附近，第三高跟最高一样高，照常把上限抬上去。
+        /// </summary>
+        private static double SparkPeakForCeiling(List<double> list)
+        {
+            double a = 0, b = 0, c = 0;     // 前三高
+            int valid = 0;
             for (int i = 0; i < list.Count; i++)
             {
                 double v = list[i];
                 if (double.IsNaN(v)) continue;
-                if (v > max) max = v;
+                valid++;
+                if (v >= a) { c = b; b = a; a = v; }
+                else if (v >= b) { c = b; b = v; }
+                else if (v > c) { c = v; }
             }
-            if (max == double.MinValue) { _rowSpark.Clear(); return; }
-
-            double want = SparkCeilFor(max);
-            if (want > _sparkCeil) _sparkCeil = want;
-
-            _rowSpark.SetSeries(list, SparkSlots(), 0, _sparkCeil);
+            if (valid == 0) return double.NaN;
+            return valid < 3 ? a : c;
         }
 
         /// <summary>给 FPS 峰值挑一个纵轴上限档位（严格大于峰值的下一档，留 3% 余量）。</summary>
@@ -1254,8 +1285,11 @@ namespace PerfOverlay.Views
             return SparkCeilSteps[SparkCeilSteps.Length - 1];
         }
 
-        /// <summary>诊断用：波动线当前纵轴上限（固定后不随数据缩小）。</summary>
+        /// <summary>诊断用：波动线当前纵轴上限（档位；旧峰值滚出窗口后会回落）。</summary>
         public double SparkScaleMaxForAudit { get { return _sparkCeil; } }
+
+        /// <summary>诊断用：本次定上限用的窗口峰值（第三高有效样本，已去掉 1~2 帧毛刺）。</summary>
+        public double SparkPeakForAudit { get { return _sparkPeak; } }
 
         /// <summary>诊断用：波动线那一排此刻是否在显示（横排 + 开关开 + 有高度）。</summary>
         public bool SparkVisibleForAudit

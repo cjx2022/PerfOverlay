@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.5 MB &nbsp;|&nbsp; <b>版本</b> v1.2.6 &nbsp;|&nbsp; <b>许可</b> MIT
+  <b>开发语言</b> C# · WPF · .NET Framework 4.8 &nbsp;|&nbsp; <b>平台</b> Windows 10 1809+ / 11 · x64 &nbsp;|&nbsp; <b>体积</b> 单文件 1.5 MB &nbsp;|&nbsp; <b>版本</b> v1.2.6.1 &nbsp;|&nbsp; <b>许可</b> MIT
 </p>
 
 ---
@@ -79,7 +79,7 @@
 
 ## 下载与使用
 
-1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.6.exe`。
+1. 到 [Releases](https://github.com/cjx2022/PerfOverlay/releases/latest) 下载 `PerfOverlay-1.2.6.1.exe`。
 2. 双击运行。首次启动请求一次管理员权限（采集帧数用）。
 3. 浮窗出现在右上角，双击它或点托盘图标打开控制面板。
 
@@ -90,6 +90,12 @@
 **权限**　帧数依赖 ETW 的 DXGI 事件。拒绝提权时程序照常运行，CPU / 内存 / 显存可用，帧数与 1% Low 显示 `N/A`，不会伪造数据。账号已在本地 **Performance Log Users** 组的可免提权采集。
 
 ## 更新记录
+
+### v1.2.6.1（相对 v1.2.6）
+
+**修复**
+
+- FPS 波动线量程被单帧异常读数（如启动器瞬时 500+ fps）永久顶高、导致 160→30 的落差被压扁：量程不再计入孤立毛刺，旧峰值滚出 5 分钟窗口后回落到对应档位。
 
 ### v1.2.6（相对 v1.2.5.2）
 
